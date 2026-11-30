@@ -504,6 +504,46 @@ func TestFillRect(t *testing.T) {
 	}
 }
 
+// go test -tags interactive -run ^TestFillRect4R$ . -count 1
+func TestFillRect4R(t *testing.T) {
+	rtl, rtr, rbr, rbl := float32(24), float32(-48), float32(0), float32(-12)
+	updater := func(ctx TestAppCtx) {
+		rtl = updateParam(ctx, ebiten.KeyDigit1, rtl, -320, 64, 4)
+		rtr = updateParam(ctx, ebiten.KeyDigit2, rtr, -320, 64, 4)
+		rbr = updateParam(ctx, ebiten.KeyDigit3, rbr, -320, 64, 4)
+		rbl = updateParam(ctx, ebiten.KeyDigit4, rbl, -320, 64, 4)
+	}
+	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
+		canvas.Fill(backTestColor)
+
+		const w, h = 192, 112
+		ox, oy, cw, ch := rectOriginSizeF32(canvas.Bounds())
+		x, y := ox+(cw-w)/2, oy+(ch-h)/2
+		ctx.Renderer.SetColorF32A(tcAzure)
+		if ctx.SpacePressed {
+			ctx.Renderer.Options().Blend = ebiten.BlendCopy
+		}
+		ctx.Renderer.FillRect4R(canvas, x, y, w, h, rtl, rtr, rbr, rbl)
+		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
+		ctx.Renderer.SetColorF32A(ScaleAlphaF32A(tcWhite, 0.65))
+		ctx.Renderer.StrokeRect(canvas, x, y, w, h, 1, 0, 0, AABB)
+
+		ctx.Renderer.SetColorF32A(tcWhite)
+		info := fmt.Sprintf(
+			"Top left: %+.0f [1] | Top right: %+.0f [2] | Bottom left: %+.0f [4] | "+
+				"Bottom right: %+.0f [3]\nShared outset: %.0f",
+			rtl, rtr, rbl, rbr, max(0, rtl, rtr, rbr, rbl),
+		)
+		ctx.Renderer.Text(canvas, info, ox+12, oy+12, TextOpts(1, TopLeft.Snap(CapLine)))
+	}
+
+	app := NewTestApp(updater, drawer)
+	ebiten.SetWindowSize(560, 400)
+	if err := ebiten.RunGame(app); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // go test -tags interactive -run ^TestFillRectPrecise$ . -count 1
 func TestFillRectPrecise(t *testing.T) {
 	updater := func(ctx TestAppCtx) {}

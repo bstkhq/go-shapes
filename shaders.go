@@ -54,6 +54,10 @@ var shaderDrawTintBilinear = shaderRef{src: shaderDrawTintBilinearSrc}
 var shaderRectSrc []byte
 var shaderRect = shaderRef{src: shaderRectSrc}
 
+//go:embed shaders/shapes/poly/rect_4r.kage
+var shaderRect4RSrc []byte
+var shaderRect4R = shaderRef{src: shaderRect4RSrc}
+
 //go:embed shaders/shapes/poly/rect_soft_in.kage
 var shaderRectSoftInSrc []byte
 var shaderRectSoftIn = shaderRef{src: shaderRectSoftInSrc}

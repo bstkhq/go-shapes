@@ -11,6 +11,94 @@ import (
 	"github.com/bstkhq/go-shapes/internal/pixcheck"
 )
 
+func TestFillRect4RCopyBounds(t *testing.T) {
+	background := color.RGBA{R: 255, A: 255}
+	type sample struct {
+		point image.Point
+		want  color.RGBA
+	}
+	tests := []struct {
+		name      string
+		roundings [4]float32
+		samples   []sample
+	}{
+		{
+			name:      "asymmetric inset",
+			roundings: [4]float32{-120, 0, 0, 0},
+			samples: []sample{
+				{image.Pt(0, 90), background},  // left of the visible bounds
+				{image.Pt(95, 0), background},  // above the visible bounds
+				{image.Pt(4, 4), color.RGBA{}}, // cut corner inside the bounds
+				{image.Pt(90, 90), color.RGBA{255, 255, 255, 255}},
+			},
+		},
+		{
+			name:      "bottom-right inset",
+			roundings: [4]float32{0, 0, -120, 0},
+			samples: []sample{
+				{image.Pt(99, 9), background},
+				{image.Pt(4, 99), background},
+				{image.Pt(95, 95), color.RGBA{}},
+				{image.Pt(9, 9), color.RGBA{255, 255, 255, 255}},
+			},
+		},
+		{
+			name:      "intersecting adjacent corners",
+			roundings: [4]float32{-80, -80, 0, 0},
+			samples: []sample{
+				{image.Pt(50, 5), background},
+				{image.Pt(10, 6), color.RGBA{}},
+				{image.Pt(50, 10), color.RGBA{255, 255, 255, 255}},
+			},
+		},
+		{
+			name:      "intersecting opposite corners",
+			roundings: [4]float32{-170, 0, -170, 0},
+			samples: []sample{
+				{image.Pt(42, 50), background},
+				{image.Pt(50, 42), background},
+				{image.Pt(57, 50), background},
+				{image.Pt(50, 57), background},
+				{image.Pt(43, 43), color.RGBA{}},
+			},
+		},
+		{
+			name:      "uniform overlapping corners",
+			roundings: [4]float32{-80, -80, -80, -80},
+			samples: []sample{
+				{image.Pt(5, 50), background},
+				{image.Pt(50, 5), background},
+				{image.Pt(94, 50), background},
+				{image.Pt(50, 94), background},
+				{image.Pt(50, 50), color.RGBA{255, 255, 255, 255}},
+			},
+		},
+		{
+			name:      "collapsed",
+			roundings: [4]float32{-180, 0, -180, 0},
+			samples:   []sample{{image.Pt(50, 50), background}},
+		},
+	}
+
+	pixcheck.Run(t, func() {
+		r := NewRenderer()
+		r.SetColor(color.White)
+		r.Options().Blend = ebiten.BlendCopy
+		for _, test := range tests {
+			target := ebiten.NewImage(100, 100)
+			target.Fill(background)
+			roundings := test.roundings
+			r.FillRect4R(target, 0, 0, 100, 100, roundings[0], roundings[1], roundings[2], roundings[3])
+			got := pixcheck.Read(target)
+			for _, sample := range test.samples {
+				if pixel := got.RGBAAt(sample.point.X, sample.point.Y); pixel != sample.want {
+					t.Errorf("%s, pixel %v = %v, want %v", test.name, sample.point, pixel, sample.want)
+				}
+			}
+		}
+	})
+}
+
 // A stroke covers the rect a fill of its outer edge would, except for a hole
 // inset by the total thickness, which disappears once the stroke is thick
 // enough to cover the whole rect. With a translucent color, triangles that

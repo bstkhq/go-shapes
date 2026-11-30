@@ -46,33 +46,6 @@ func (r *Renderer) internalFillIntRect(target *ebiten.Image, ox, oy, w, h int) {
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderDefault.Load(), &r.opts)
 }
 
-// rectSDFMargins returns the tight symmetrical margins for a rectangular SDF
-// with inward rounding q and visible support extending beyond its boundary.
-// The margins are relative to the original rectangle bounds.
-func rectSDFMargins(w, h, q, support float32) (float32, float32, bool) {
-	halfW, halfH := w/2, h/2
-	// Solving the SDF at the furthest supported point from the center gives:
-	// q = halfW + halfH + support + sqrt(2*(halfW+support)*(halfH+support))
-	collapseQ := halfW + halfH + support + float32(math.Sqrt(float64(2*(halfW+support)*(halfH+support))))
-	if q >= collapseQ {
-		return 0, 0, false
-	}
-
-	hmargin, vmargin := support, support
-	// Once q exceeds an axis' opposing half-size, that extent follows the
-	// circular branch of the SDF. Solving it at distance -support and
-	// subtracting the original half-extent gives the corresponding margin.
-	if q > halfH {
-		radicand := 2*q*(support+halfH) + support*support - halfH*halfH
-		hmargin = -q + float32(math.Sqrt(float64(radicand)))
-	}
-	if q > halfW {
-		radicand := 2*q*(support+halfW) + support*support - halfW*halfW
-		vmargin = -q + float32(math.Sqrt(float64(radicand)))
-	}
-	return hmargin, vmargin, true
-}
-
 // FillRect draws a filled rectangle with the given properties. Rounding can be
 // zero, positive for outwards rounding, or negative for inwards rounding.
 //
@@ -106,6 +79,36 @@ func (r *Renderer) FillRect(target *ebiten.Image, ox, oy, w, h, rounding float32
 	// No ceil needed: the analytical shader reaches zero at the boundary, so
 	// every pixel center with non-zero output is inside it.
 	r.DrawRectShader(target, ox, oy, w, h, margins, RegionExact, shaderRect.Load())
+	clear(r.opts.Uniforms)
+}
+
+// FillRect4R is like [Renderer.FillRect](), but allows setting the rounding of
+// each corner individually, in clockwise order starting from the top left.
+//
+// The largest positive rounding expands all four sides by that amount.
+func (r *Renderer) FillRect4R(target *ebiten.Image, ox, oy, w, h, rtl, rtr, rbr, rbl float32) {
+	if w < 0 {
+		w = -w
+		ox -= w
+	}
+	if h < 0 {
+		h = -h
+		oy -= h
+	}
+
+	outset := max(0, rtl, rtr, rbr, rbl)
+	ox, oy = ox-outset, oy-outset
+	w, h = w+2*outset, h+2*outset
+
+	inTL, inTR, inBR, inBL := abs(rtl), abs(rtr), abs(rbr), abs(rbl)
+	margins, visible := rect4RSDFMargins(w, h, inTL, inTR, inBR, inBL)
+	if !visible {
+		return
+	}
+	tox, toy := rectOriginF32(target.Bounds())
+	r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
+	r.opts.Uniforms["Roundings"] = [4]float32{inTL, inTR, inBR, inBL}
+	r.DrawRectShader(target, ox, oy, w, h, margins, RegionExact, shaderRect4R.Load())
 	clear(r.opts.Uniforms)
 }
 
