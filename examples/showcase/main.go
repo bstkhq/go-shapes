@@ -19,24 +19,30 @@ const ScreenWidth, ScreenHeight = 1408, 896
 const PanelGap = 0.03
 
 const (
-	InfoLeft           = "Use right/left arrows to navigate pages\nClick on panels to play with parameters"
 	InfoCenter         = "< Page %d/%d >"
+	InfoLeftUnfocused  = "Use right/left arrows to navigate pages\nClick on panels to play with parameters"
+	InfoLeftFocused    = "Click and drag to adjust parameters\nRight-click and drag to automate sliders\n\nPress [BACKSPACE] to go back"
 	InfoRightUnfocused = "Fullscreen [F11]\nExit [ESC]\n"
 	InfoRightFocused   = "Fullscreen [F11]\nClose Panel [ESC]"
 )
 
 var (
-	ColorBackground = color.RGBA{0, 0, 0, 255}
-	ColorPanel      = color.RGBA{22, 28, 42, 255}
-	ColorHoverHalo  = color.RGBA{116, 116, 116, 116}
-	ColorText       = color.RGBA{255, 255, 255, 255}
-	ColorTextMuted  = color.RGBA{144, 144, 144, 255}
+	ColorBackground = color.RGBA{0, 1, 4, 255}
+	ColorPanel      = color.RGBA{30, 26, 52, 255}
+	ColorText       = [4]float32{1.0, 1.0, 1.0, 1.0}
+	ColorTextMuted  = [4]float32{0.6, 0.6, 0.6, 1.0}
+
+	ColorHoverHalo   = [2][4]float32{{0.55, 0.3, 0.55, 0.55}, {0.45, 0.4, 0.45, 0.45}} // top, bottom
+	ColorHoverBorder = [2][4]float32{{0.5, 0.5, 0.5, 0.5}, {0.5, 0.45, 0.5, 0.5}}      // top, bottom
+	ColorOptionOff   = [4]float32{0.25, 0.15, 0.4, 1.0}
+	ColorOptionOn    = [4]float32{0.5, 0.0, 0.8, 1.0}
 )
 
 func main() {
 	ebiten.SetWindowTitle("go-shapes/examples/showcase")
 	ebiten.SetWindowSize(ScreenWidth, ScreenHeight)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
+	ebiten.SetTPS(120)
 	if err := ebiten.RunGame(NewShowcase()); err != nil {
 		log.Fatal(err)
 	}
@@ -99,6 +105,7 @@ func NewShowcase() *Showcase {
 			// pageUtility(), // text, scale, draw shader
 		},
 	}
+	show.Renderer.Warnings.SetHandler(shapes.NewWarningLogOnceHandler())
 	show.Reset()
 	return &show
 }
@@ -120,14 +127,15 @@ func (s *Showcase) Reset() {
 }
 
 func (s *Showcase) Update() error {
+	focused := s.Pages[s.index].HasFocusedPanel()
 	switch {
-	case inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft):
+	case !focused && inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft):
 		s.Pages[s.index].Reset()
 		s.index = (s.index - 1)
 		if s.index < 0 {
 			s.index = len(s.Pages) - 1
 		}
-	case inpututil.IsKeyJustPressed(ebiten.KeyArrowRight):
+	case !focused && inpututil.IsKeyJustPressed(ebiten.KeyArrowRight):
 		s.Pages[s.index].Reset()
 		s.index = (s.index + 1) % len(s.Pages)
 	case inpututil.IsKeyJustPressed(ebiten.KeyF11):
@@ -164,18 +172,19 @@ func (s *Showcase) drawHeader(target *ebiten.Image, area [2]shapes.PointF32, yOf
 	size := area[1].Sub(area[0])
 	margin := size.Y * Margin
 
+	infoRight, infoLeft := InfoRightUnfocused, InfoLeftUnfocused
+	if s.Pages[s.index].HasFocusedPanel() {
+		infoRight, infoLeft = InfoRightFocused, InfoLeftFocused
+	}
+
 	// left info
-	s.Renderer.SetColor(ColorTextMuted)
+	s.Renderer.SetColorF32A(ColorTextMuted)
 	txtOpts := shapes.TextOpts(shapes.Font().ScaleOf(size.Y*InfoScale), shapes.TopLeft)
 	txtOpts.Align = shapes.TopLeft.Snap(shapes.CapLine)
-	s.Renderer.Text(target, InfoLeft, area[0].X+margin, area[0].Y+margin, txtOpts)
+	s.Renderer.Text(target, infoLeft, area[0].X+margin, area[0].Y+margin, txtOpts)
 
 	// right info
 	txtOpts.Align = shapes.TopRight.Snap(shapes.CapLine)
-	infoRight := InfoRightUnfocused
-	if s.Pages[s.index].HasFocusedPanel() {
-		infoRight = InfoRightFocused
-	}
 	s.Renderer.Text(target, infoRight, area[1].X-margin, area[0].Y+margin, txtOpts)
 
 	// center title and info
@@ -189,7 +198,7 @@ func (s *Showcase) drawHeader(target *ebiten.Image, area [2]shapes.PointF32, yOf
 	txtOpts.Align = shapes.BottomCenter
 	s.Renderer.Text(target, fmt.Sprintf(InfoCenter, s.index+1, len(s.Pages)), ctr.X, ctr.Y+comboHeight/2.0+yOffset, txtOpts)
 
-	s.Renderer.SetColor(ColorText)
+	s.Renderer.SetColorF32A(ColorText)
 	s.Renderer.Text(target, title, ctr.X, ctr.Y-comboHeight/2.0+yOffset, titleOpts)
 }
 
@@ -232,7 +241,7 @@ func (p *Page) HasFocusedPanel() bool {
 
 func (p *Page) Update() error {
 	escape := inpututil.IsKeyJustPressed(ebiten.KeyEscape)
-	back := escape || inpututil.IsKeyJustPressed(ebiten.KeyBackspace) || inpututil.IsKeyJustPressed(ebiten.KeyEnter)
+	back := escape || inpututil.IsKeyJustPressed(ebiten.KeyBackspace)
 
 	hovering := false
 	click := inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft)
@@ -293,7 +302,7 @@ type Panel struct {
 	Renderer   func(*ebiten.Image, RenderContext)
 	Parameters []Parameter
 
-	liveParams map[string]*Parameter
+	liveParams []*Parameter
 	foreground bool
 	area       [2]shapes.PointF32 // origin, end
 
@@ -302,14 +311,10 @@ type Panel struct {
 
 func (p *Panel) Reset() {
 	p.foreground = false
-	clear(p.liveParams)
-	if p.liveParams == nil {
-		p.liveParams = make(map[string]*Parameter)
-	}
-
+	p.liveParams = p.liveParams[:0]
 	for i := range p.Parameters {
-		newParam := p.Parameters[i].Clone()
-		p.liveParams[newParam.Name] = &newParam
+		param := p.Parameters[i].Clone()
+		p.liveParams = append(p.liveParams, &param)
 	}
 }
 
@@ -330,7 +335,16 @@ func (p *Panel) Update(foreground bool) {
 type RenderContext struct {
 	Area       [2]shapes.PointF32 // origin, end
 	Renderer   *shapes.Renderer
-	Parameters map[string]*Parameter
+	Parameters []*Parameter
+}
+
+func (ctx *RenderContext) GetParam(name string) *Parameter {
+	for _, param := range ctx.Parameters {
+		if param.Name == name {
+			return param
+		}
+	}
+	return nil
 }
 
 func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
@@ -340,37 +354,61 @@ func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
 
 	// surface
 	size := areaSize(p.area)
-	rounding := fluidScale(size.Y, 100, 8, 0.75)
+	rounding := fluidScale(size.Y, 75, 5, 0.75)
 	if p.Hovered && !p.foreground {
-		renderer.SetColor(ColorHoverHalo)
+		hBorder := size.Y * 0.015
+		renderer.SetColorF32A(ColorHoverBorder[0], 0, 1)
+		renderer.SetColorF32A(ColorHoverBorder[1], 2, 3)
+		renderer.StrokeRect(target, p.area[0].X, p.area[0].Y, size.X, size.Y, 0.0, hBorder, -rounding)
+		renderer.SetColorF32A(ColorHoverHalo[0], 0, 1)
+		renderer.SetColorF32A(ColorHoverHalo[1], 2, 3)
 		renderer.FillRectSoft(target, p.area[0].X, p.area[0].Y, size.X, size.Y, 0, size.Y*HighlightRadius)
 	}
 	renderer.SetColor(ColorPanel)
 	renderer.FillRect(target, p.area[0].X, p.area[0].Y, size.X, size.Y, -rounding)
 
-	// title
+	// layout
 	margin := fluidScale(size.Y, 100, 8, 0.5)
-	workArea := padArea(p.area, shapes.PtF32(margin, margin))
-	workSize := areaSize(workArea)
-	titleArea := workArea
-	titleArea[1].Y = workArea[0].Y + fluidScale(workSize.Y, 100, 16, 0.5)
-	p.drawTitle(target, renderer, titleArea)
-	workArea[0].Y = titleArea[1].Y
-
-	// params
-	// ...
+	effectArea := padArea(p.area, shapes.PtF32(margin, margin))
+	paramHeight := size.Y * 0.04
+	paramGap := paramHeight * 0.1
+	paramsHeight := float32(len(p.Parameters))*(paramHeight+paramGap) - paramGap
+	if p.foreground {
+		effectArea[1].Y -= paramsHeight
+	}
+	effectSize := areaSize(effectArea)
+	paramsArea := effectArea
+	paramsArea[0].Y = paramsArea[1].Y
+	paramsArea[1].Y = paramsArea[0].Y + paramsHeight
+	titleArea := effectArea
+	titleArea[1].Y = effectArea[0].Y + fluidScale(effectSize.Y, 100, 16, 0.5)
+	effectArea[0].Y = titleArea[1].Y
 
 	// effect
 	ctx := RenderContext{
-		Area:       workArea,
+		Area:       effectArea,
 		Renderer:   renderer,
 		Parameters: p.liveParams,
 	}
 	p.Renderer(target, ctx)
+
+	// title
+	p.drawTitle(target, renderer, titleArea)
+
+	// params
+	if p.foreground {
+		paramArea := paramsArea
+		paramArea[1].Y = paramArea[0].Y + paramHeight
+		for _, param := range p.liveParams {
+			param.Draw(target, paramArea, renderer)
+			paramArea[0].Y = paramArea[1].Y + paramGap
+			paramArea[1].Y = paramArea[0].Y + paramHeight
+		}
+	}
 }
 
 func (p *Panel) drawTitle(target *ebiten.Image, renderer *shapes.Renderer, titleArea [2]shapes.PointF32) {
-	renderer.SetColor(ColorText)
+	renderer.SetColorF32A(ColorText)
 	scale := shapes.Font().ScaleOf(areaSize(titleArea).Y * 1.15)
 	opts := shapes.TextOpts(scale, shapes.CenterLeft)
 	renderer.Text(target, p.Title, titleArea[0].X, titleArea[0].Y+areaSize(titleArea).Y/2, opts)
@@ -380,10 +418,10 @@ type Parameter struct {
 	Name string
 	Hint string
 
-	Value   float64
+	Value   float64 // not including animation
+	Current float64 // including animation
 	Anim    float64
 	Osc     float64 // 0...2*math.Pi
-	Current float64
 
 	Fmt func(float64) string
 	Min float64
@@ -430,16 +468,26 @@ func (p Parameter) AtOptions(opts ...string) Parameter {
 	return p
 }
 
+func (p *Parameter) CurrentRate() float64 {
+	return (p.Current - p.Min) / (p.Max - p.Min)
+}
+
+func (p *Parameter) ValueRate() float64 {
+	return (p.Value - p.Min) / (p.Max - p.Min)
+}
+
 func (p *Parameter) Update(foreground bool) {
 	if p.Anim > 0 {
-		p.Osc += (0.001 / p.Anim)
-		p.Current = p.Value + math.Sin(p.Osc)*p.Anim
+		p.Osc += 0.01
+		p.Osc = math.Mod(p.Osc, 2*math.Pi)
+		animRange := (p.Max - p.Min) * 0.5
+		p.Current = p.Value + math.Sin(p.Osc)*p.Anim*animRange
 		p.Current = min(max(p.Current, p.Min), p.Max)
 	} else {
 		p.Current = p.Value
 	}
 
-	if !foreground {
+	if !foreground || p.area[0] == p.area[1] {
 		return
 	}
 
@@ -450,21 +498,95 @@ func (p *Parameter) Update(foreground bool) {
 	coordsInArea(cursor, p.area)
 }
 
-func (p *Parameter) Draw(target *ebiten.Image, area [2]shapes.PointF32) {
+func (p *Parameter) Draw(target *ebiten.Image, area [2]shapes.PointF32, renderer *shapes.Renderer) {
 	p.area = area
 	switch {
 	case len(p.Options) > 0:
-		p.drawOptions(target)
+		p.drawOptions(target, renderer)
 	default:
-		p.drawSlider(target)
+		p.drawSlider(target, renderer)
 	}
 }
 
-func (p *Parameter) drawOptions(target *ebiten.Image) {
-	// off/on quads, same as options
+func (p *Parameter) drawOptions(target *ebiten.Image, renderer *shapes.Renderer) {
+	size := areaSize(p.area)
+	renderer.SetColorF32A(ColorText)
+	textOpts, tx, tcy := p.textOpts()
+	renderer.Text(target, p.Name, tx, tcy, textOpts)
+	tw, _ := renderer.TextSize(p.Name, textOpts)
+
+	textOpts.Scale *= 0.9
+	x := p.area[0].X + max(tw+size.X*0.01, size.X*0.12)
+	rounding := size.Y * 0.1
+	for i, opt := range p.Options {
+		if p.OptionsOn[i] {
+			renderer.SetColorF32A(ColorOptionOn)
+		} else {
+			renderer.SetColorF32A(ColorOptionOff)
+		}
+		optWidth, _ := renderer.TextSize(opt, textOpts)
+		optHalfPad := size.Y * 0.3
+		optWidth += optHalfPad * 2.0
+		renderer.FillRect(target, x, p.area[0].Y+rounding, optWidth, size.Y-rounding*2, -rounding)
+
+		if p.OptionsOn[i] {
+			renderer.SetColorF32A(ColorText)
+		} else {
+			renderer.SetColorF32A(ColorTextMuted)
+		}
+		renderer.Text(target, opt, x+optHalfPad, tcy, textOpts)
+		x += optWidth + optHalfPad
+	}
+
+	if p.hovered {
+		//renderer.Text(target, p.Hint, )
+	}
 }
 
-func (p *Parameter) drawSlider(target *ebiten.Image) {}
+func (p *Parameter) drawSlider(target *ebiten.Image, renderer *shapes.Renderer) {
+	size := areaSize(p.area)
+	renderer.SetColorF32A(ColorText)
+	textOpts, tx, tcy := p.textOpts()
+	renderer.Text(target, p.Name, tx, tcy, textOpts)
+
+	renderer.SetColorF32A(ColorTextMuted)
+	tw, _ := renderer.TextSize(p.Name, textOpts)
+	lo, lf := p.area[0].AddXY(max(tw+size.X*0.01, size.X*0.12), size.Y*0.5), p.area[1].AddXY(-size.X*0.06, -size.Y*0.5)
+	renderer.StrokeLine(target, lo, lf, size.Y*0.2)
+	lrange := lf.X - lo.X
+
+	if p.Anim > 0 {
+		renderer.SetColorF32A(ColorOptionOn)
+		renderer.ScaleAlphaBy(0.333)
+		valueRate := p.ValueRate()
+		animOX := lrange * float32(max(valueRate-p.Anim*0.5, 0))
+		animFX := lrange * float32(min(valueRate+p.Anim*0.5, 1))
+		renderer.StrokeLine(target, lo.AddXY(animOX, 0), lo.AddXY(animFX, 0), size.Y*0.2)
+	}
+
+	offX := lo.X + lrange*float32(p.CurrentRate())
+	onX := lo.X + lrange*float32(p.ValueRate())
+	renderer.SetColorF32(0, 0, 0, 1.0)
+	renderer.FillCircleSoft(target, offX, lo.Y+size.Y*0.04, size.Y*0.18, size.Y*0.13)
+	renderer.FillCircleSoft(target, onX, lo.Y+size.Y*0.05, size.Y*0.3, size.Y*0.25)
+	renderer.SetColorF32A(ColorOptionOn)
+	renderer.FillCircle(target, offX, lo.Y, size.Y*0.2)
+	renderer.FillCircle(target, onX, lo.Y, size.Y*0.333)
+
+	if p.hovered {
+		//renderer.Text(target, p.Hint, )
+	}
+}
+
+func (p *Parameter) textOpts() (opts shapes.TextOptions, left, yCenter float32) {
+	size := areaSize(p.area)
+	textOpts := shapes.TextOpts(max(shapes.Font().ScaleOf(size.Y*1.0), 0.25), shapes.CenterLeft)
+	return textOpts, p.area[0].X, areaCenter(p.area).Y
+}
+
+func fmtParamPercent(v float64) string {
+	return fmt.Sprintf("%.2f", v*100)
+}
 
 // ---- pages ----
 
