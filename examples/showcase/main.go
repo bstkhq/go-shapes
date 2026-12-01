@@ -16,6 +16,7 @@ import (
 )
 
 const ScreenWidth, ScreenHeight = 1408, 896
+const PanelGap = 0.03
 
 const (
 	InfoLeft           = "Use right/left arrows to navigate pages\nClick on panels to play with parameters"
@@ -141,7 +142,7 @@ func (s *Showcase) Update() error {
 }
 
 func (s *Showcase) Draw(canvas *ebiten.Image) {
-	const TitlePanelsRatio = 0.2
+	const TitlePanelsRatio = 0.1333
 	subCanvas, region := s.getCanvasRegion(canvas)
 	subCanvas.Fill(ColorBackground)
 
@@ -150,15 +151,15 @@ func (s *Showcase) Draw(canvas *ebiten.Image) {
 	headerRegion[1].Y = headerRegion[0].Y + height*TitlePanelsRatio
 	panelsRegion[0].Y = headerRegion[1].Y
 
-	s.drawHeader(subCanvas, headerRegion)
+	s.drawHeader(subCanvas, headerRegion, areaSize(panelsRegion).Y*PanelGap*0.5)
 	s.Pages[s.index].DrawPanels(subCanvas, panelsRegion, s.Renderer)
 }
 
-func (s *Showcase) drawHeader(target *ebiten.Image, area [2]shapes.PointF32) {
-	const TitleScale = 0.24
-	const TitleInterspacing = 0.04
-	const InfoScale = 0.11
-	const Margin = 0.07
+func (s *Showcase) drawHeader(target *ebiten.Image, area [2]shapes.PointF32, yOffset float32) {
+	const TitleScale = 0.333
+	const TitleInterspacing = 0.05
+	const InfoScale = 0.17
+	const Margin = 0.1
 
 	size := area[1].Sub(area[0])
 	margin := size.Y * Margin
@@ -186,10 +187,10 @@ func (s *Showcase) drawHeader(target *ebiten.Image, area [2]shapes.PointF32) {
 
 	ctr := area[0].Add(size.Scale(0.5))
 	txtOpts.Align = shapes.BottomCenter
-	s.Renderer.Text(target, fmt.Sprintf(InfoCenter, s.index+1, len(s.Pages)), ctr.X, ctr.Y+comboHeight/2.0, txtOpts)
+	s.Renderer.Text(target, fmt.Sprintf(InfoCenter, s.index+1, len(s.Pages)), ctr.X, ctr.Y+comboHeight/2.0+yOffset, txtOpts)
 
 	s.Renderer.SetColor(ColorText)
-	s.Renderer.Text(target, title, ctr.X, ctr.Y-comboHeight/2.0, titleOpts)
+	s.Renderer.Text(target, title, ctr.X, ctr.Y-comboHeight/2.0+yOffset, titleOpts)
 }
 
 // getCanvasRegion returns a subregion of canvas that preserves the showcase
@@ -267,22 +268,19 @@ func (p *Page) Update() error {
 }
 
 func (p *Page) DrawPanels(target *ebiten.Image, area [2]shapes.PointF32, renderer *shapes.Renderer) {
-	const Interspacing = 0.08
+	size := areaSize(area)
+	itsp := size.Y * PanelGap
 
-	bounds := target.Bounds()
-	itsp := float32(min(bounds.Dx(), bounds.Dy())) * Interspacing
-
-	offset := shapes.PtF32(itsp, itsp).Scale(0.5)
+	offset := shapes.PtF32(itsp, itsp)
 	if p.HasFocusedPanel() {
 		p.Panels[p.focus].SetArea(padArea(area, offset))
 		p.Panels[p.focus].Draw(target, renderer)
 	} else {
-		size := areaSize(area)
-		panelSize := shapes.PtF32((size.X-5.0*itsp)/4.0, (size.Y-3.0*itsp)/3.0)
+		panelSize := shapes.PtF32((size.X-5.0*itsp)/4.0, (size.Y-4.0*itsp)/3.0)
 		panelDelta := panelSize.Add(offset)
 		baseCoords := area[0].Add(offset)
 		for i := range p.Panels {
-			cell := shapes.PtF32(i%4, i/3)
+			cell := shapes.PtF32(i%4, i/4)
 			coords := baseCoords.Add(panelDelta.Mul(cell))
 			p.Panels[i].SetArea([2]shapes.PointF32{coords, coords.Add(panelSize)})
 			p.Panels[i].Draw(target, renderer)
