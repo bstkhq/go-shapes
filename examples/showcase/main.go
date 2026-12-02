@@ -21,7 +21,7 @@ const PanelGap = 0.03
 const (
 	InfoCenter         = "< Page %d/%d >"
 	InfoLeftUnfocused  = "Use right/left arrows to navigate pages\nClick on panels to play with parameters"
-	InfoLeftFocused    = "Click and drag to adjust parameters\nRight-click and drag to automate sliders\n\nPress [BACKSPACE] to go back"
+	InfoLeftFocused    = "Click and drag to adjust parameters\nRight-click and drag to automate sliders\nMiddle-click to change slider automation speed\n\nPress [BACKSPACE] to go back"
 	InfoRightUnfocused = "Fullscreen [F11]\nExit [ESC]\n"
 	InfoRightFocused   = "Fullscreen [F11]\nClose Panel [ESC]"
 )
@@ -48,42 +48,9 @@ func main() {
 	}
 }
 
-func areaSize(area [2]shapes.PointF32) shapes.PointF32 {
-	return area[1].Sub(area[0])
-}
-
-func areaCenter(area [2]shapes.PointF32) shapes.PointF32 {
-	return area[0].Add(areaSize(area).Scale(0.5))
-}
-
-func ptInArea(pt shapes.PointF32, area [2]shapes.PointF32) bool {
-	return (pt.X >= area[0].X && pt.X <= area[1].X) && (pt.Y >= area[0].Y && pt.Y <= area[1].Y)
-}
-
-func padArea(area [2]shapes.PointF32, pad shapes.PointF32) [2]shapes.PointF32 {
-	area[0] = area[0].Add(pad)
-	area[1] = area[1].Sub(pad)
-	return area
-}
-
-func coordsInArea(pt shapes.PointF32, area [2]shapes.PointF32) shapes.PointF32 {
-	return pt.Sub(area[0]).Div(area[1].Sub(area[0]))
-}
-
-func fluidScale(current, baseFrom, baseTo, growth float32) float32 {
-	ratio := current / baseFrom
-	exponent := math.Log2(float64((1 + growth)))
-	multiplier := math.Pow(float64(ratio), exponent)
-	return baseTo * float32(multiplier)
-}
-
-func clip(img *ebiten.Image, area [2]shapes.PointF32) *ebiten.Image {
-	intCeil := func(v float32) int {
-		return int(math.Ceil(float64(v)))
-	}
-	clipRect := image.Rect(int(area[0].X), int(area[0].Y), intCeil(area[1].X), intCeil(area[1].Y))
-	return img.SubImage(clipRect).(*ebiten.Image)
-}
+// ---- Showcase ----
+// Showcase implements Game, and it's a collection of showcase pages.
+// It draws and updates a header and the current page.
 
 type Showcase struct {
 	Pages    []Page
@@ -126,7 +93,16 @@ func (s *Showcase) Reset() {
 	}
 }
 
+var Oscs [3]float64 // used by all params, 0...2*math.Pi
+
 func (s *Showcase) Update() error {
+	Oscs[0] += 0.010
+	Oscs[1] += 0.040
+	Oscs[2] += 0.003
+	for i := range Oscs {
+		Oscs[i] = math.Mod(Oscs[i], 2*math.Pi)
+	}
+
 	focused := s.Pages[s.index].HasFocusedPanel()
 	switch {
 	case !focused && inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft):
@@ -222,6 +198,10 @@ func (s *Showcase) getCanvasRegion(canvas *ebiten.Image) (*ebiten.Image, [2]shap
 	return clip(canvas, area), area
 }
 
+// ---- Page ----
+// Pages are collections of panels, each displaying one effect or function.
+// Actual page content is defined in individual page_*.go files.
+
 type Page struct {
 	Title  string
 	Panels []Panel
@@ -243,18 +223,24 @@ func (p *Page) Update() error {
 	escape := inpututil.IsKeyJustPressed(ebiten.KeyEscape)
 	back := escape || inpututil.IsKeyJustPressed(ebiten.KeyBackspace)
 
-	hovering := false
+	showPointer := false
 	click := inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft)
 	if p.HasFocusedPanel() {
-		p.Panels[p.focus].Update(true)
-		if back || (click && !p.Panels[p.focus].Hovered) {
+		focusPanel := &p.Panels[p.focus]
+		focusPanel.Update(true)
+		if back || (click && !focusPanel.Hovered) {
 			p.focus = -1
+		}
+		for i := range focusPanel.liveParams {
+			if focusPanel.liveParams[i].Pointing {
+				showPointer = true
+			}
 		}
 	} else {
 		for i := range p.Panels {
 			p.Panels[i].Update(false)
 			if p.Panels[i].Hovered {
-				hovering = true
+				showPointer = true
 				if click {
 					p.focus = i
 					p.Panels[i].Hovered = false
@@ -267,7 +253,7 @@ func (p *Page) Update() error {
 		}
 	}
 
-	if hovering {
+	if showPointer {
 		ebiten.SetCursorShape(ebiten.CursorShapePointer)
 	} else {
 		ebiten.SetCursorShape(ebiten.CursorShapeDefault)
@@ -296,6 +282,10 @@ func (p *Page) DrawPanels(target *ebiten.Image, area [2]shapes.PointF32, rendere
 		}
 	}
 }
+
+// ---- Panel ----
+// Panel contains each effect being showcased. It has a title, a rendering
+// function for the effect in display and interactive parameters.
 
 type Panel struct {
 	Title      string
@@ -348,8 +338,6 @@ func (ctx *RenderContext) GetParam(name string) *Parameter {
 }
 
 func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
-	const ParamsRatio = 0.4
-	const ParamsInterspacing = 0.02
 	const HighlightRadius = 0.225
 
 	// surface
@@ -414,33 +402,39 @@ func (p *Panel) drawTitle(target *ebiten.Image, renderer *shapes.Renderer, title
 	renderer.Text(target, p.Title, titleArea[0].X, titleArea[0].Y+areaSize(titleArea).Y/2, opts)
 }
 
+// ---- Parameter ----
+// Parameters are used to interactively adjust effects. We have sliders and
+// option sets. Slider values can also be animated.
+
 type Parameter struct {
 	Name string
-	Hint string
 
-	Value   float64 // not including animation
-	Current float64 // including animation
+	Value   float64 // not including animation, in [0...1]
+	Current float64 // including animation, in [0...1]
 	Anim    float64
-	Osc     float64 // 0...2*math.Pi
-
-	Fmt func(float64) string
-	Min float64
-	Max float64
 
 	OptionsOn []bool
 	Options   []string
 	MultiOpt  bool
+	oscIndex  int
 
-	area    [2]shapes.PointF32
-	hovered bool
+	Pointing bool // whether the cursor was hovering an interactive element on the last update
+
+	area         [2]shapes.PointF32
+	ctrlTargets  [][2]float32 // each target has (center X, size). Value has radius, Options have width
+	ctrlAreaX    float32      // control area X start, after Name + padding
+	ctrlAreaSize shapes.PointF32
+	hovered      bool
+	dragOrig     shapes.PointF32
+	dragType     int // 0 = none, 1 = Value, 2 = anim
 }
 
-func NewOptions(name, hint string, multi bool, opts ...string) Parameter {
-	return Parameter{Name: name, Hint: hint, MultiOpt: multi, Options: opts, OptionsOn: make([]bool, len(opts))}
+func NewOptions(name string, multi bool, opts ...string) Parameter {
+	return Parameter{Name: name, MultiOpt: multi, Options: opts, OptionsOn: make([]bool, len(opts))}
 }
 
-func NewSlider(name, hint string, min, max float64, fmt func(float64) string) Parameter {
-	return Parameter{Name: name, Hint: hint, Min: min, Max: max, Fmt: fmt}
+func NewSlider(name string) Parameter {
+	return Parameter{Name: name}
 }
 
 func (p Parameter) Clone() Parameter {
@@ -468,34 +462,116 @@ func (p Parameter) AtOptions(opts ...string) Parameter {
 	return p
 }
 
-func (p *Parameter) CurrentRate() float64 {
-	return (p.Current - p.Min) / (p.Max - p.Min)
-}
-
-func (p *Parameter) ValueRate() float64 {
-	return (p.Value - p.Min) / (p.Max - p.Min)
-}
-
 func (p *Parameter) Update(foreground bool) {
+	p.Pointing = false
 	if p.Anim > 0 {
-		p.Osc += 0.01
-		p.Osc = math.Mod(p.Osc, 2*math.Pi)
-		animRange := (p.Max - p.Min) * 0.5
-		p.Current = p.Value + math.Sin(p.Osc)*p.Anim*animRange
-		p.Current = min(max(p.Current, p.Min), p.Max)
+		p.Current = p.Value + math.Sin(Oscs[p.oscIndex])*p.Anim*0.5
+		p.Current = min(max(p.Current, 0.0), 1.0)
 	} else {
 		p.Current = p.Value
 	}
 
 	if !foreground || p.area[0] == p.area[1] {
+		p.dragType = 0
 		return
 	}
 
 	x, y := ebiten.CursorPosition()
 	cursor := shapes.PtF32(x, y)
 	p.hovered = ptInArea(cursor, p.area)
-	// ...
-	coordsInArea(cursor, p.area)
+	if len(p.Options) > 0 {
+		p.updateOptions(cursor)
+	} else {
+		p.updateSlider(cursor)
+	}
+}
+
+func (p *Parameter) updateOptions(cursor shapes.PointF32) {
+	if !p.hovered {
+		return
+	}
+
+	click := inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft)
+	yOffset := (areaSize(p.area).Y - p.ctrlAreaSize.Y) / 2.0
+	optOY := p.area[0].Y + yOffset
+	for i, optTarget := range p.ctrlTargets {
+		optOrig := shapes.PtF32(optTarget[0]-optTarget[1]/2.0, optOY)
+		optArea := [2]shapes.PointF32{optOrig, optOrig.AddXY(optTarget[1], p.ctrlAreaSize.Y)}
+		if !ptInArea(cursor, optArea) {
+			continue
+		}
+
+		p.Pointing = true
+		if click {
+			if p.MultiOpt {
+				p.OptionsOn[i] = !p.OptionsOn[i]
+			} else if !p.OptionsOn[i] {
+				clear(p.OptionsOn)
+				p.OptionsOn[i] = true
+			}
+		}
+	}
+}
+
+func (p *Parameter) updateSlider(cursor shapes.PointF32) {
+	if !p.hovered && p.dragType == 0 {
+		return
+	}
+
+	// update osc
+	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonMiddle) {
+		p.oscIndex = (p.oscIndex + 1) % len(Oscs)
+	}
+
+	// update pointer
+	hoveringValue := func(cursor shapes.PointF32) bool {
+		if len(p.ctrlTargets) == 0 {
+			return false
+		}
+		radius := p.ctrlTargets[0][1]
+		ctr := areaCenter(p.area)
+		ctr.X = p.ctrlTargets[0][0]
+		return cursor.Sub(ctr).Length() <= radius+1.0
+	}
+	p.Pointing = p.dragType != 0 || hoveringValue(cursor)
+
+	// update slider drag
+	switch p.dragType {
+	case 0: // none
+		switch {
+		case inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft):
+			p.dragType = 1
+		case inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight):
+			p.dragType = 2
+		default:
+			return
+		}
+		p.dragOrig = cursor
+	case 1: // dragging value
+		p.Value = min(max(float64((cursor.X-p.ctrlAreaX)/p.ctrlAreaSize.X), 0.0), 1.0)
+		if !ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
+			p.dragType = 0
+		}
+	case 2: // dragging anim
+		cursorDelta := cursor.Sub(p.dragOrig)
+		increase := max(cursorDelta.X, -cursorDelta.Y)
+		decrease := max(-cursorDelta.X, cursorDelta.Y)
+		var change float32
+		if increase >= decrease {
+			change = +increase / p.ctrlAreaSize.X
+		} else {
+			change = -decrease / p.ctrlAreaSize.X
+		}
+		p.Anim = min(max(p.Anim+float64(change), 0.0), 1.0)
+		p.dragOrig = cursor
+
+		if !ebiten.IsMouseButtonPressed(ebiten.MouseButtonRight) {
+			p.dragType = 0
+		}
+	}
+	if p.dragType > 0 {
+
+	}
 }
 
 func (p *Parameter) Draw(target *ebiten.Image, area [2]shapes.PointF32, renderer *shapes.Renderer) {
@@ -513,79 +589,103 @@ func (p *Parameter) drawOptions(target *ebiten.Image, renderer *shapes.Renderer)
 	renderer.SetColorF32A(ColorText)
 	textOpts, tx, tcy := p.textOpts()
 	renderer.Text(target, p.Name, tx, tcy, textOpts)
-	tw, _ := renderer.TextSize(p.Name, textOpts)
+	p.refreshOptionsLayout(renderer, textOpts)
 
 	textOpts.Scale *= 0.9
-	x := p.area[0].X + max(tw+size.X*0.01, size.X*0.12)
-	rounding := size.Y * 0.1
+	textOpts.Align = shapes.Center
+	yOffset := (size.Y - p.ctrlAreaSize.Y) / 2.0
+	optOY := p.area[0].Y + yOffset
+	rounding := yOffset
 	for i, opt := range p.Options {
 		if p.OptionsOn[i] {
 			renderer.SetColorF32A(ColorOptionOn)
 		} else {
 			renderer.SetColorF32A(ColorOptionOff)
 		}
-		optWidth, _ := renderer.TextSize(opt, textOpts)
-		optHalfPad := size.Y * 0.3
-		optWidth += optHalfPad * 2.0
-		renderer.FillRect(target, x, p.area[0].Y+rounding, optWidth, size.Y-rounding*2, -rounding)
+		optXW := p.ctrlTargets[i] // option (x, width)
+		renderer.FillRect(target, optXW[0]-optXW[1]/2.0, optOY, optXW[1], p.ctrlAreaSize.Y, -rounding)
 
 		if p.OptionsOn[i] {
 			renderer.SetColorF32A(ColorText)
 		} else {
 			renderer.SetColorF32A(ColorTextMuted)
 		}
-		renderer.Text(target, opt, x+optHalfPad, tcy, textOpts)
+		renderer.Text(target, opt, optXW[0], tcy, textOpts)
+	}
+}
+
+// refresh ctrl* layout fields. renderer is only required to measure text
+func (p *Parameter) refreshOptionsLayout(renderer *shapes.Renderer, textOpts shapes.TextOptions) {
+	size := areaSize(p.area)
+
+	nameWidth, _ := renderer.TextSize(p.Name, textOpts)
+	p.ctrlAreaX = p.area[0].X + max(nameWidth+size.X*0.01, size.X*0.12)
+	textOpts.Scale *= 0.9
+	x := p.ctrlAreaX
+	optHalfPad := size.Y * 0.3
+	p.ctrlTargets = p.ctrlTargets[:0]
+	for _, opt := range p.Options {
+		optWidth, _ := renderer.TextSize(opt, textOpts)
+		optWidth += optHalfPad * 2.0
+		p.ctrlTargets = append(p.ctrlTargets, [2]float32{x + optWidth/2.0, optWidth})
 		x += optWidth + optHalfPad
 	}
+	rounding := size.Y * 0.1
+	p.ctrlAreaSize = shapes.PtF32((x-optHalfPad)-p.ctrlAreaX, size.Y-rounding*2.0)
+}
+
+func (p *Parameter) drawSlider(target *ebiten.Image, renderer *shapes.Renderer) {
+	renderer.SetColorF32A(ColorText)
+	textOpts, tx, tcy := p.textOpts()
+	renderer.Text(target, p.Name, tx, tcy, textOpts)
+	p.refreshSliderLayout(renderer, textOpts)
+
+	renderer.SetColorF32A(ColorTextMuted)
+	sliderThick := p.ctrlAreaSize.Y
+	renderer.StrokeLine(target, shapes.PtF32(p.ctrlAreaX, tcy), shapes.PtF32(p.ctrlAreaX+p.ctrlAreaSize.X, tcy), sliderThick)
+
+	if p.Anim > 0 {
+		renderer.SetColorF32A(ColorOptionOn)
+		renderer.ScaleAlphaBy(0.333)
+		animOX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(max(p.Value-p.Anim*0.5, 0))
+		animFX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(min(p.Value+p.Anim*0.5, 1))
+		renderer.StrokeLine(target, shapes.PtF32(animOX, tcy), shapes.PtF32(animFX, tcy), sliderThick)
+	}
+
+	offX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(p.Current)
+	renderer.SetColorF32(0, 0, 0, 1.0)
+	valRadius, currRadius := p.ctrlTargets[0][1], p.ctrlTargets[0][1]*0.666
+	shaValOffY, shaValRadius, shaValSoftEdge := valRadius*0.2, valRadius*0.9, valRadius*0.9
+	shaCurrOffY, shaCurrRadius, shaCurrSoftEdge := currRadius*0.2, currRadius*0.9, currRadius*0.9
+	renderer.FillCircleSoft(target, offX, tcy+shaCurrOffY, shaCurrRadius, shaCurrSoftEdge)
+	renderer.FillCircleSoft(target, p.ctrlTargets[0][0], tcy+shaValOffY, shaValRadius, shaValSoftEdge)
+	renderer.SetColorF32A(ColorOptionOn)
+	renderer.FillCircle(target, offX, tcy, currRadius)
+	renderer.FillCircle(target, p.ctrlTargets[0][0], tcy, valRadius)
 
 	if p.hovered {
 		//renderer.Text(target, p.Hint, )
 	}
 }
 
-func (p *Parameter) drawSlider(target *ebiten.Image, renderer *shapes.Renderer) {
+// refresh ctrl* layout fields. renderer is only required to measure text
+func (p *Parameter) refreshSliderLayout(renderer *shapes.Renderer, textOpts shapes.TextOptions) {
 	size := areaSize(p.area)
-	renderer.SetColorF32A(ColorText)
-	textOpts, tx, tcy := p.textOpts()
-	renderer.Text(target, p.Name, tx, tcy, textOpts)
 
-	renderer.SetColorF32A(ColorTextMuted)
-	tw, _ := renderer.TextSize(p.Name, textOpts)
-	lo, lf := p.area[0].AddXY(max(tw+size.X*0.01, size.X*0.12), size.Y*0.5), p.area[1].AddXY(-size.X*0.06, -size.Y*0.5)
-	renderer.StrokeLine(target, lo, lf, size.Y*0.2)
-	lrange := lf.X - lo.X
+	nameWidth, _ := renderer.TextSize(p.Name, textOpts)
+	p.ctrlAreaX = p.area[0].X + max(nameWidth+size.X*0.01, size.X*0.12)
+	ctrlAreaFX := p.area[1].X - size.X*0.06
+	p.ctrlAreaSize = shapes.PtF32(ctrlAreaFX-p.ctrlAreaX, size.Y*0.2)
 
-	if p.Anim > 0 {
-		renderer.SetColorF32A(ColorOptionOn)
-		renderer.ScaleAlphaBy(0.333)
-		valueRate := p.ValueRate()
-		animOX := lrange * float32(max(valueRate-p.Anim*0.5, 0))
-		animFX := lrange * float32(min(valueRate+p.Anim*0.5, 1))
-		renderer.StrokeLine(target, lo.AddXY(animOX, 0), lo.AddXY(animFX, 0), size.Y*0.2)
-	}
-
-	offX := lo.X + lrange*float32(p.CurrentRate())
-	onX := lo.X + lrange*float32(p.ValueRate())
-	renderer.SetColorF32(0, 0, 0, 1.0)
-	renderer.FillCircleSoft(target, offX, lo.Y+size.Y*0.04, size.Y*0.18, size.Y*0.13)
-	renderer.FillCircleSoft(target, onX, lo.Y+size.Y*0.05, size.Y*0.3, size.Y*0.25)
-	renderer.SetColorF32A(ColorOptionOn)
-	renderer.FillCircle(target, offX, lo.Y, size.Y*0.2)
-	renderer.FillCircle(target, onX, lo.Y, size.Y*0.333)
-
-	if p.hovered {
-		//renderer.Text(target, p.Hint, )
-	}
+	p.ctrlTargets = p.ctrlTargets[:0]
+	valueX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(p.Value)
+	p.ctrlTargets = append(p.ctrlTargets, [2]float32{valueX, size.Y * 0.333})
 }
 
 func (p *Parameter) textOpts() (opts shapes.TextOptions, left, yCenter float32) {
 	size := areaSize(p.area)
 	textOpts := shapes.TextOpts(max(shapes.Font().ScaleOf(size.Y*1.0), 0.25), shapes.CenterLeft)
 	return textOpts, p.area[0].X, areaCenter(p.area).Y
-}
-
-func fmtParamPercent(v float64) string {
-	return fmt.Sprintf("%.2f", v*100)
 }
 
 // ---- pages ----
@@ -604,8 +704,8 @@ func pageShapesPoly() Page {
 
 func paramsShapesPolyLine() []Parameter {
 	return []Parameter{
-		NewOptions("Flags", "", true, shapes.ColorAABB.String()),
-		NewSlider("Value", "", 0.0, 1.0, nil),
+		NewOptions("Flags", true, shapes.ColorAABB.String()),
+		NewSlider("Value"),
 	}
 }
 
@@ -616,4 +716,45 @@ func renderShapesPolyLine(target *ebiten.Image, ctx RenderContext) {
 	f := ctr.Add(size.Scale(0.4))
 	ctx.Renderer.SetColorF32(1, 1, 1, 1)
 	ctx.Renderer.StrokeLine(target, o, f, th)
+}
+
+// ---- misc helpers ----
+// PointF32 is used for element positions, areas and layouting. This section
+// contains a few helpers for common operations.
+
+func areaSize(area [2]shapes.PointF32) shapes.PointF32 {
+	return area[1].Sub(area[0])
+}
+
+func areaCenter(area [2]shapes.PointF32) shapes.PointF32 {
+	return area[0].Add(areaSize(area).Scale(0.5))
+}
+
+func ptInArea(pt shapes.PointF32, area [2]shapes.PointF32) bool {
+	return (pt.X >= area[0].X && pt.X <= area[1].X) && (pt.Y >= area[0].Y && pt.Y <= area[1].Y)
+}
+
+func padArea(area [2]shapes.PointF32, pad shapes.PointF32) [2]shapes.PointF32 {
+	area[0] = area[0].Add(pad)
+	area[1] = area[1].Sub(pad)
+	return area
+}
+
+func coordsInArea(pt shapes.PointF32, area [2]shapes.PointF32) shapes.PointF32 {
+	return pt.Sub(area[0]).Div(area[1].Sub(area[0]))
+}
+
+func fluidScale(current, baseFrom, baseTo, growth float32) float32 {
+	ratio := current / baseFrom
+	exponent := math.Log2(float64((1 + growth)))
+	multiplier := math.Pow(float64(ratio), exponent)
+	return baseTo * float32(multiplier)
+}
+
+func clip(img *ebiten.Image, area [2]shapes.PointF32) *ebiten.Image {
+	intCeil := func(v float32) int {
+		return int(math.Ceil(float64(v)))
+	}
+	clipRect := image.Rect(int(area[0].X), int(area[0].Y), intCeil(area[1].X), intCeil(area[1].Y))
+	return img.SubImage(clipRect).(*ebiten.Image)
 }
