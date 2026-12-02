@@ -16,7 +16,8 @@ import (
 )
 
 const ScreenWidth, ScreenHeight = 1408, 896
-const PanelGap = 0.03
+const PanelGap = 0.03       // relative to the panels area height
+const ParamColumnGap = 0.03 // relative to the parameter row width
 
 const (
 	InfoCenter         = "< Page %d/%d >"
@@ -292,9 +293,10 @@ type Panel struct {
 	Renderer   func(*ebiten.Image, RenderContext)
 	Parameters []Parameter
 
-	liveParams []*Parameter
-	foreground bool
-	area       [2]shapes.PointF32 // origin, end
+	liveParams   []*Parameter
+	numParamRows int
+	foreground   bool
+	area         [2]shapes.PointF32 // origin, end
 
 	Hovered bool
 }
@@ -302,8 +304,13 @@ type Panel struct {
 func (p *Panel) Reset() {
 	p.foreground = false
 	p.liveParams = p.liveParams[:0]
+	p.numParamRows = 0
 	for i := range p.Parameters {
 		param := p.Parameters[i].Clone()
+		if param.Column != 2 { // assume well structured params
+			p.numParamRows += 1
+		}
+		param.row = p.numParamRows - 1
 		p.liveParams = append(p.liveParams, &param)
 	}
 }
@@ -360,7 +367,7 @@ func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
 	effectArea := padArea(p.area, shapes.PtF32(margin, margin))
 	paramHeight := size.Y * 0.04
 	paramGap := paramHeight * 0.1
-	paramsHeight := float32(len(p.Parameters))*(paramHeight+paramGap) - paramGap
+	paramsHeight := float32(p.numParamRows)*(paramHeight+paramGap) - paramGap
 	if p.foreground {
 		effectArea[1].Y -= paramsHeight
 	}
@@ -385,14 +392,26 @@ func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
 
 	// params
 	if p.foreground {
-		paramArea := paramsArea
-		paramArea[1].Y = paramArea[0].Y + paramHeight
 		for _, param := range p.liveParams {
-			param.Draw(target, paramArea, renderer)
-			paramArea[0].Y = paramArea[1].Y + paramGap
-			paramArea[1].Y = paramArea[0].Y + paramHeight
+			rowArea := paramsArea
+			rowArea[0].Y += float32(param.row) * (paramHeight + paramGap)
+			rowArea[1].Y = rowArea[0].Y + paramHeight
+			param.Draw(target, columnArea(rowArea, param.Column), renderer)
 		}
 	}
+}
+
+func columnArea(rowArea [2]shapes.PointF32, column int) [2]shapes.PointF32 {
+	if column == 0 {
+		return rowArea
+	}
+	colWidth := areaSize(rowArea).X * (1.0 - ParamColumnGap) / 2.0
+	if column == 1 {
+		rowArea[1].X = rowArea[0].X + colWidth // shift original end back
+	} else {
+		rowArea[0].X = rowArea[1].X - colWidth // shift original start forward
+	}
+	return rowArea
 }
 
 func (p *Panel) drawTitle(target *ebiten.Image, renderer *shapes.Renderer, titleArea [2]shapes.PointF32) {
@@ -417,6 +436,9 @@ type Parameter struct {
 	Options   []string
 	MultiOpt  bool
 	oscIndex  int
+
+	Column int // 0 = full row, 1 = left half, 2 = right half (must follow column 1)
+	row    int // set by Panel.Reset
 
 	Pointing bool // whether the cursor was hovering an interactive element on the last update
 
@@ -447,6 +469,11 @@ func (p Parameter) Clone() Parameter {
 func (p Parameter) AtValue(value, anim float64) Parameter {
 	p.Value = value
 	p.Anim = anim
+	return p
+}
+
+func (p Parameter) AtColumn(column int) Parameter {
+	p.Column = column
 	return p
 }
 
@@ -617,9 +644,10 @@ func (p *Parameter) drawOptions(target *ebiten.Image, renderer *shapes.Renderer)
 // refresh ctrl* layout fields. renderer is only required to measure text
 func (p *Parameter) refreshOptionsLayout(renderer *shapes.Renderer, textOpts shapes.TextOptions) {
 	size := areaSize(p.area)
+	rowWidth := p.rowWidth()
 
 	nameWidth, _ := renderer.TextSize(p.Name, textOpts)
-	p.ctrlAreaX = p.area[0].X + max(nameWidth+size.X*0.01, size.X*0.12)
+	p.ctrlAreaX = p.area[0].X + max(nameWidth+rowWidth*0.01, rowWidth*0.1)
 	textOpts.Scale *= 0.9
 	x := p.ctrlAreaX
 	optHalfPad := size.Y * 0.3
@@ -671,15 +699,24 @@ func (p *Parameter) drawSlider(target *ebiten.Image, renderer *shapes.Renderer) 
 // refresh ctrl* layout fields. renderer is only required to measure text
 func (p *Parameter) refreshSliderLayout(renderer *shapes.Renderer, textOpts shapes.TextOptions) {
 	size := areaSize(p.area)
+	rowWidth := p.rowWidth()
 
 	nameWidth, _ := renderer.TextSize(p.Name, textOpts)
-	p.ctrlAreaX = p.area[0].X + max(nameWidth+size.X*0.01, size.X*0.12)
-	ctrlAreaFX := p.area[1].X - size.X*0.06
+	p.ctrlAreaX = p.area[0].X + max(nameWidth+rowWidth*0.01, rowWidth*0.1)
+	ctrlAreaFX := p.area[1].X - rowWidth*0.01
 	p.ctrlAreaSize = shapes.PtF32(ctrlAreaFX-p.ctrlAreaX, size.Y*0.2)
 
 	p.ctrlTargets = p.ctrlTargets[:0]
 	valueX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(p.Value)
 	p.ctrlTargets = append(p.ctrlTargets, [2]float32{valueX, size.Y * 0.333})
+}
+
+func (p *Parameter) rowWidth() float32 {
+	width := areaSize(p.area).X
+	if p.Column != 0 {
+		width = width * 2.0 / (1.0 - ParamColumnGap)
+	}
+	return width
 }
 
 func (p *Parameter) textOpts() (opts shapes.TextOptions, left, yCenter float32) {
