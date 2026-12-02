@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"log"
 	"math"
+	"math/bits"
 	"slices"
 
 	"github.com/bstkhq/go-shapes"
@@ -437,6 +438,8 @@ type Parameter struct {
 	MultiOpt  bool
 	oscIndex  int
 
+	optExclusions [8]uint8 // bitmask of options to turn off, per option
+
 	Column int // 0 = full row, 1 = left half, 2 = right half (must follow column 1)
 	row    int // set by Panel.Reset
 
@@ -452,6 +455,9 @@ type Parameter struct {
 }
 
 func NewOptions(name string, multi bool, opts ...string) Parameter {
+	if len(opts) > 8 {
+		panic("parameter '" + name + "' has more than 8 options")
+	}
 	return Parameter{Name: name, MultiOpt: multi, Options: opts, OptionsOn: make([]bool, len(opts))}
 }
 
@@ -474,6 +480,19 @@ func (p Parameter) AtValue(value, anim float64) Parameter {
 
 func (p Parameter) AtColumn(column int) Parameter {
 	p.Column = column
+	return p
+}
+
+// make the given options mutually exclusive on a multi-option param
+func (p Parameter) Exclusive(opts ...string) Parameter {
+	var group uint8
+	for _, opt := range opts {
+		group |= 1 << slices.Index(p.Options, opt)
+	}
+	for _, opt := range opts {
+		index := slices.Index(p.Options, opt)
+		p.optExclusions[index] |= group &^ (1 << index)
+	}
 	return p
 }
 
@@ -532,11 +551,22 @@ func (p *Parameter) updateOptions(cursor shapes.PointF32) {
 		if click {
 			if p.MultiOpt {
 				p.OptionsOn[i] = !p.OptionsOn[i]
+				if p.OptionsOn[i] {
+					p.clearExclusions(i)
+				}
 			} else if !p.OptionsOn[i] {
 				clear(p.OptionsOn)
 				p.OptionsOn[i] = true
 			}
 		}
+	}
+}
+
+func (p *Parameter) clearExclusions(index int) {
+	mask := p.optExclusions[index]
+	for mask != 0 {
+		p.OptionsOn[bits.TrailingZeros8(mask)] = false
+		mask &= mask - 1 // drop the lowest set bit
 	}
 }
 
