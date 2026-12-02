@@ -432,6 +432,7 @@ type Parameter struct {
 	Value   float64 // not including animation, in [0...1]
 	Current float64 // including animation, in [0...1]
 	Anim    float64
+	Zero    float64 // sign change point in the slider, marked only if > 0
 
 	OptionsOn []bool
 	Options   []string
@@ -475,6 +476,11 @@ func (p Parameter) Clone() Parameter {
 func (p Parameter) AtValue(value, anim float64) Parameter {
 	p.Value = value
 	p.Anim = anim
+	return p
+}
+
+func (p Parameter) WithZero(zero float64) Parameter {
+	p.Zero = zero
 	return p
 }
 
@@ -708,6 +714,19 @@ func (p *Parameter) drawSlider(target *ebiten.Image, renderer *shapes.Renderer) 
 		animOX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(max(p.Value-p.Anim*0.5, 0))
 		animFX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(min(p.Value+p.Anim*0.5, 1))
 		renderer.StrokeLine(target, shapes.PtF32(animOX, tcy), shapes.PtF32(animFX, tcy), sliderThick)
+	}
+
+	if p.Zero > 0 { // draw sign change mark for visual reference
+		size := areaSize(p.area)
+		zeroX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(p.Zero)
+		renderer.SetColorF32A(ColorTextMuted)
+		renderer.StrokeLine(target, shapes.PtF32(zeroX, tcy-size.Y*0.3), shapes.PtF32(zeroX, tcy+size.Y*0.3), size.Y*0.1)
+
+		signOpts := textOpts
+		signOpts.Scale *= 0.7
+		signOpts.Align = shapes.Center
+		renderer.SetColorF32A(ColorText)
+		renderer.Text(target, "-  +", zeroX, tcy-size.Y*0.4, signOpts)
 	}
 
 	offX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(p.Current)
