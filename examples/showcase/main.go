@@ -233,6 +233,7 @@ func (p *Page) Update() error {
 		if back || (click && !focusPanel.Hovered) {
 			p.focus = -1
 		}
+		showPointer = focusPanel.Pointing
 		for i := range focusPanel.liveParams {
 			if focusPanel.liveParams[i].Pointing {
 				showPointer = true
@@ -293,13 +294,19 @@ type Panel struct {
 	Title      string
 	Renderer   func(*ebiten.Image, RenderContext)
 	Parameters []Parameter
+	Points     []shapes.PointF32 // initial draggable points, relative to the effect area
 
-	liveParams   []*Parameter
-	numParamRows int
-	foreground   bool
-	area         [2]shapes.PointF32 // origin, end
+	liveParams       []*Parameter
+	livePoints       []shapes.PointF32
+	ctxPoints        []shapes.PointF32 // livePoints in absolute coordinates, for RenderContext
+	numParamRows     int
+	foreground       bool
+	area             [2]shapes.PointF32 // origin, end
+	effectArea       [2]shapes.PointF32
+	isDraggingPoints bool // guards against false positives on panel open and slider adjustments
 
-	Hovered bool
+	Hovered  bool
+	Pointing bool // whether the cursor was over draggable points on the last update
 }
 
 func (p *Panel) Reset() {
@@ -314,6 +321,8 @@ func (p *Panel) Reset() {
 		param.row = p.numParamRows - 1
 		p.liveParams = append(p.liveParams, &param)
 	}
+	p.livePoints = append(p.livePoints[:0], p.Points...)
+	p.isDraggingPoints = false
 }
 
 func (p *Panel) SetArea(area [2]shapes.PointF32) {
@@ -327,13 +336,45 @@ func (p *Panel) Update(foreground bool) {
 	}
 
 	x, y := ebiten.CursorPosition()
-	p.Hovered = ptInArea(shapes.PtF32(x, y), p.area)
+	cursor := shapes.PtF32(x, y)
+	p.Hovered = ptInArea(cursor, p.area)
+
+	p.Pointing = false
+	if !foreground || len(p.livePoints) == 0 {
+		p.isDraggingPoints = false
+		return
+	}
+
+	// only presses that start over the effect area can drag points
+	onEffect := ptInArea(cursor, p.effectArea)
+	p.isDraggingPoints = (inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) && onEffect) ||
+		(p.isDraggingPoints && ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft))
+	p.Pointing = onEffect || p.isDraggingPoints
+	if p.isDraggingPoints {
+		p.snapClosestPoint(cursor)
+	}
+}
+
+func (p *Panel) snapClosestPoint(cursor shapes.PointF32) {
+	size := areaSize(p.effectArea)
+	rel := cursor.Sub(p.effectArea[0]).Div(size)
+	rel = shapes.PtF32(min(max(rel.X, 0), 1), min(max(rel.Y, 0), 1))
+	closest, closestDist := 0, float32(math.MaxFloat32)
+	for i, pt := range p.livePoints {
+		dist := pt.Sub(rel).Mul(size).Length() // measured in pixels, not relative units
+		if dist < closestDist {
+			closest, closestDist = i, dist
+		}
+	}
+	p.livePoints[closest] = rel
 }
 
 type RenderContext struct {
 	Area       [2]shapes.PointF32 // origin, end
 	Renderer   *shapes.Renderer
 	Parameters []*Parameter
+	Points     []shapes.PointF32 // panel points, in absolute coordinates
+	Foreground bool              // whether the panel is open
 }
 
 func (ctx *RenderContext) GetParam(name string) *Parameter {
@@ -379,12 +420,19 @@ func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
 	titleArea := effectArea
 	titleArea[1].Y = effectArea[0].Y + fluidScale(effectSize.Y, 100, 16, 0.5)
 	effectArea[0].Y = titleArea[1].Y
+	p.effectArea = effectArea
 
 	// effect
+	p.ctxPoints = p.ctxPoints[:0]
+	for _, pt := range p.livePoints {
+		p.ctxPoints = append(p.ctxPoints, effectArea[0].Add(pt.Mul(areaSize(effectArea))))
+	}
 	ctx := RenderContext{
 		Area:       effectArea,
 		Renderer:   renderer,
 		Parameters: p.liveParams,
+		Points:     p.ctxPoints,
+		Foreground: p.foreground,
 	}
 	p.Renderer(target, ctx)
 
@@ -512,6 +560,10 @@ func (p Parameter) AtOptions(opts ...string) Parameter {
 		p.OptionsOn[i] = present
 	}
 	return p
+}
+
+func (p *Parameter) IsOn(opt string) bool {
+	return p.OptionsOn[slices.Index(p.Options, opt)]
 }
 
 func (p *Parameter) Update(foreground bool) {
@@ -772,6 +824,26 @@ func (p *Parameter) textOpts() (opts shapes.TextOptions, left, yCenter float32) 
 	size := areaSize(p.area)
 	textOpts := shapes.TextOpts(max(shapes.Font().ScaleOf(size.Y*1.0), 0.25), shapes.CenterLeft)
 	return textOpts, p.area[0].X, areaCenter(p.area).Y
+}
+
+// ---- param helpers ----
+// Creation of common parameters.
+
+func paramOptionsHandles() Parameter {
+	return NewOptions("Handles", false, "Show", "Hide").AtOptions("Show")
+}
+
+// draw translucent white rings on panel points if Handles param is active
+func drawHandles(target *ebiten.Image, ctx RenderContext) {
+	if !ctx.Foreground || !ctx.GetParam("Handles").IsOn("Show") {
+		return
+	}
+	size := areaSize(ctx.Area)
+	radius := min(size.X, size.Y) * 0.02
+	ctx.Renderer.SetColorF32(0.6, 0.6, 0.6, 0.6) // semitransparent white
+	for _, pt := range ctx.Points {
+		ctx.Renderer.StrokeCircle(target, pt.X, pt.Y, radius, radius*0.5)
+	}
 }
 
 // ---- pages ----
