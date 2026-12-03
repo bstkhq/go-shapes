@@ -130,6 +130,14 @@ var shaderCircleSoftBlur = shaderRef{src: shaderCircleSoftBlurSrc}
 var shaderCircleStrokeSrc []byte
 var shaderCircleStroke = shaderRef{src: shaderCircleStrokeSrc}
 
+//go:embed shaders/shapes/circ/circle_stroke_soft_in.kage
+var shaderCircleStrokeSoftInSrc []byte
+var shaderCircleStrokeSoftIn = shaderRef{src: shaderCircleStrokeSoftInSrc}
+
+//go:embed shaders/shapes/circ/circle_stroke_soft_blur.kage
+var shaderCircleStrokeSoftBlurSrc []byte
+var shaderCircleStrokeSoftBlur = shaderRef{src: shaderCircleStrokeSoftBlurSrc}
+
 //go:embed shaders/shapes/circ/radial_sector.kage
 var shaderRadialSectorSrc []byte
 var shaderRadialSector = shaderRef{src: shaderRadialSectorSrc}

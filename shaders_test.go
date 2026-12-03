@@ -81,6 +81,7 @@ func TestSharedShaderCode(t *testing.T) {
 	t.Run("soft edges", func(t *testing.T) {
 		checkSharedShaderFuncs(t, []namedShader{
 			{"CircleSoftBlur", shaderCircleSoftBlurSrc}, {"LineSoftBlur", shaderLineSoftBlurSrc},
+			{"CircleStrokeSoftBlur", shaderCircleStrokeSoftBlurSrc},
 			{"QuadSoftBlur", shaderQuadSoftBlurSrc}, {"RectSoftBlur", shaderRectSoftBlurSrc},
 		}, "erfApproxSDF")
 	})

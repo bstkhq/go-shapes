@@ -176,6 +176,74 @@ func TestStrokeCircle(t *testing.T) {
 	}
 }
 
+// go test -tags interactive -run ^TestStrokeCircleSoft$ . -count 1
+func TestStrokeCircleSoft(t *testing.T) {
+	var animatedRadius, animatedThickness bool
+	var radius, thickness, softEdge float32 = 90.0, 16.0, 8.0
+	var flags flagList
+
+	updater := func(ctx TestAppCtx) {
+		radius = updateParam(ctx, ebiten.KeyR, radius, 0.0, 128.0, 1.5)
+		animatedRadius = updateToggle(ctx, ebiten.KeyA, animatedRadius)
+		thickness = updateParam(ctx, ebiten.KeyT, thickness, -64.0, 64.0, 1.0)
+		animatedThickness = updateToggle(ctx, ebiten.KeyK, animatedThickness)
+		softEdge = updateParam(ctx, ebiten.KeyE, softEdge, -32.0, 32.0, 2.0) // Blur2 limit
+		flags.UpdateFlag(AABB, ebiten.KeyH)
+		flags.UpdateFlag(ColorIntrinsic, ebiten.KeyC) // only allowed while Hull is in use
+	}
+	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
+		canvas.Fill(backTestColor)
+		info := fmt.Sprintf(
+			"Radius: %.02f [R], anim: %t [A]\n"+
+				"Thickness: %.02f [T], anim: %t [K]\n"+
+				"SoftEdge: %.02f [E]\n"+
+				"AABB: %t [H], ColorIntrinsic: %t [C]\n"+
+				"Reference: hold [Q]",
+			radius, animatedRadius, thickness, animatedThickness, softEdge,
+			flags.Has(AABB), flags.Has(ColorIntrinsic),
+		)
+		ctx.Renderer.SetColorF32A(tcWhite)
+		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
+
+		cw, ch := rectSizeF32(canvas.Bounds())
+		var sr, st float32 = 0.0, 0.0
+		if animatedRadius {
+			sr = float32(-16.0 + ctx.DistAnim(32.0, 1.0))
+		}
+		if animatedThickness {
+			st = float32(-8.0 + ctx.DistAnim(16.0, 1.0))
+		}
+		if ctx.SpacePressed {
+			ctx.Renderer.Options().Blend = ebiten.BlendCopy
+		}
+
+		cx, cy := cw/2, ch/2
+		effectiveRadius, effectiveThickness := max(radius+sr, 0), thickness+st
+		tcsPastel4.Apply(ctx.Renderer)
+		if ebiten.IsKeyPressed(ebiten.KeyQ) {
+			outRadius := effectiveRadius + max(effectiveThickness, 0)/2
+			size := int(ceilF32(outRadius)) * 2
+			temp := ctx.Renderer.UnsafeTemp(1, size, size, true)
+			ctx.Renderer.StrokeCircle(temp, float32(size/2), float32(size/2), effectiveRadius, effectiveThickness, flags...)
+			origin := CTR.AdjustXY(temp, cx, cy)
+			ctx.Renderer.SetColorF32A(tcWhite)
+			if softEdge < 0 {
+				ctx.Renderer.DrawAt(canvas, temp, origin.X, origin.Y, 1.0)
+			} else {
+				ctx.Renderer.Blur2(canvas, temp, origin.X, origin.Y, softEdge, softEdge)
+			}
+		} else {
+			ctx.Renderer.StrokeCircleSoft(canvas, cx, cy, effectiveRadius, effectiveThickness, softEdge, flags...)
+		}
+		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
+	}
+
+	app := NewTestApp(updater, drawer)
+	if err := ebiten.RunGame(app); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // go test -tags interactive -run ^TestStrokeArc$ . -count 1
 func TestStrokeArc(t *testing.T) {
 	var startRads, endRads = 0.2, RadsBottomRight

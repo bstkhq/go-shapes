@@ -155,6 +155,37 @@ func (r *Renderer) prepareCircleHull(cx, cy float32, radius float32, colorMode F
 // clockwise. With ColorIntrinsic, colors 0 and 1 alternate on the outer
 // vertices, while 3 and 2 alternate on the inner ones.
 func (r *Renderer) StrokeCircle(target *ebiten.Image, cx, cy, radius, thickness float32, flags ...Flag) {
+	// No ceil needed: the analytical shader reaches zero at the boundary, so
+	// every pixel center with non-zero output is inside it.
+	r.strokeCircle(target, shaderCircleStroke.Load(), cx, cy, radius, thickness, 0, 0, flags...)
+}
+
+// StrokeCircleSoft draws a ring like [Renderer.StrokeCircle](), but with a soft
+// edge. When positive, the soft radius extends [-softEdge, +softEdge] around
+// the boundary, approximating a gaussian blur. When negative, the softening
+// extends inwards [-softEdge, 0].
+//
+// Supported flags: [AABB], [ColorIntrinsic]. Flags have the same behavior as
+// with [Renderer.StrokeCircle]().
+func (r *Renderer) StrokeCircleSoft(target *ebiten.Image, cx, cy, radius, thickness, softEdge float32, flags ...Flag) {
+	var shader *ebiten.Shader
+	if softEdge < 0 {
+		shader = shaderCircleStrokeSoftIn.Load()
+	} else {
+		shader = shaderCircleStrokeSoftBlur.Load()
+	}
+
+	// the soft shaders don't reach zero where they end, so the drawn area
+	// gets an extra pixel of padding
+	r.opts.Uniforms["BlurRadius"] = abs(softEdge)
+	r.strokeCircle(target, shader, cx, cy, radius, thickness, max(softEdge, 0), 1.0, flags...)
+	clear(r.opts.Uniforms)
+}
+
+// strokeCircle draws the ring for [Renderer.StrokeCircle]() and
+// [Renderer.StrokeCircleSoft](), extended by margin on both sides. Padding
+// extends only the drawn area, not the color bounds.
+func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx, cy, radius, thickness, margin, padding float32, flags ...Flag) {
 	if thickness == 0 {
 		return // nothing to draw
 	}
@@ -167,30 +198,28 @@ func (r *Renderer) StrokeCircle(target *ebiten.Image, cx, cy, radius, thickness 
 	}
 
 	bounding, colorMode := r.readOptInFlagPair(AABB, ColorIntrinsic, flags...)
-	// No ceil needed: the analytical shader reaches zero at the boundary, so
-	// every pixel center with non-zero output is inside it.
-	halfThick := thickness / 2.0
-	minX, minY := cx-radius-halfThick, cy-radius-halfThick
-	maxX, maxY := cx+radius+halfThick, cy+radius+halfThick
+	colorRadius := radius + thickness/2.0 + margin
+	minX, minY := cx-colorRadius, cy-colorRadius
+	maxX, maxY := cx+colorRadius, cy+colorRadius
+	margin += padding
+	outRadius := colorRadius + padding
 
 	if bounding == AABB {
 		if colorMode == ColorIntrinsic {
 			r.Warnings.report(WarnIncompatibleFlag, colorMode)
 		}
-		r.setDstRectCoords(minX, minY, maxX, maxY)
+		r.setDstRectCoords(cx-outRadius, cy-outRadius, cx+outRadius, cy+outRadius)
 		tox, toy := rectOriginF32(target.Bounds())
 		r.setFlatCustomVAs(cx-tox, cy-toy, radius, thickness)
-		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderCircleStroke.Load(), &r.opts)
+		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 	} else { // assume Hull
 		memo := r.memorizeColors()
 		r.vertices = r.vertices[:0]
 		r.indices = r.indices[:0]
 
 		singleColor := r.singleClr || r.opts.Blend == ebiten.BlendClear
-		if radius-thickness/2 <= 0 { // collapse into filled circle (radius = 0)
-			// No ceil needed: the analytical shader reaches zero at the boundary, so
-			// every pixel center with non-zero output is inside it.
-			r.vertices = appendCircOctagonVertices(r.vertices, cx, cy, thickness/2.0, false)
+		if radius-thickness/2-margin <= 0 { // collapse into filled circle
+			r.vertices = appendCircOctagonVertices(r.vertices, cx, cy, outRadius, false)
 			r.indices = appendCircIndices(r.indices, 8)
 			if singleColor {
 				r.applySingleColor(memo[0])
@@ -202,7 +231,7 @@ func (r *Renderer) StrokeCircle(target *ebiten.Image, cx, cy, radius, thickness 
 				r.applyTriQuadColors(minX, minY, maxX, maxY, memo)
 			}
 		} else {
-			r.vertices = appendCircStrokeOctagonVertices(r.vertices, cx, cy, radius, thickness)
+			r.vertices = appendCircStrokeOctagonVertices(r.vertices, cx, cy, radius, thickness+margin*2)
 			r.indices = appendCircStrokeIndices(r.indices, 8)
 			if singleColor {
 				r.applySingleColor(memo[0])
@@ -218,7 +247,7 @@ func (r *Renderer) StrokeCircle(target *ebiten.Image, cx, cy, radius, thickness 
 
 		tox, toy := rectOriginF32(target.Bounds())
 		r.setFlatCustomVAs(cx-tox, cy-toy, radius, thickness)
-		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderCircleStroke.Load(), &r.opts)
+		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 		r.vertices = r.vertices[:4]
 		r.restoreIndices()
 		r.restoreColors(memo)
