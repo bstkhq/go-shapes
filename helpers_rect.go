@@ -40,6 +40,20 @@ func rectSizeF64(bounds image.Rectangle) (w, h float64) {
 	return float64(bounds.Dx()), float64(bounds.Dy())
 }
 
+// normalizeRect makes negative sizes positive, moving the origin so the rect
+// covers the same area.
+func normalizeRect[T int | float32](ox, oy, w, h T) (T, T, T, T) {
+	if w < 0 {
+		w = -w
+		ox -= w
+	}
+	if h < 0 {
+		h = -h
+		oy -= h
+	}
+	return ox, oy, w, h
+}
+
 func rightBorder(bounds image.Rectangle, borderSize int) image.Rectangle {
 	bounds.Min.X = bounds.Max.X - borderSize
 	return bounds

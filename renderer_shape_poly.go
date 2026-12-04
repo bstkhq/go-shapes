@@ -34,14 +34,7 @@ func (r *Renderer) internalFillIntRect(target *ebiten.Image, ox, oy, w, h int) {
 	if w == 0 || h == 0 {
 		return
 	}
-	if w < 0 {
-		w = -w
-		ox -= w
-	}
-	if h < 0 {
-		h = -h
-		oy -= h
-	}
+	ox, oy, w, h = normalizeRect(ox, oy, w, h)
 	r.setDstRectCoords(float32(ox), float32(oy), float32(ox+w), float32(oy+h))
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderDefault.Load(), &r.opts)
 }
@@ -52,14 +45,7 @@ func (r *Renderer) internalFillIntRect(target *ebiten.Image, ox, oy, w, h int) {
 // If you need shadows for rects or capsules drawn with this method, consider
 // [Renderer.FillRectSoft]().
 func (r *Renderer) FillRect(target *ebiten.Image, ox, oy, w, h, rounding float32) {
-	if w < 0 {
-		w = -w
-		ox -= w
-	}
-	if h < 0 {
-		h = -h
-		oy -= h
-	}
+	ox, oy, w, h = normalizeRect(ox, oy, w, h)
 	hmargin, vmargin := float32(0.0), float32(0.0)
 	if rounding > 0 {
 		hmargin = rounding
@@ -87,14 +73,7 @@ func (r *Renderer) FillRect(target *ebiten.Image, ox, oy, w, h, rounding float32
 //
 // The largest positive rounding expands all four sides by that amount.
 func (r *Renderer) FillRect4R(target *ebiten.Image, ox, oy, w, h, rtl, rtr, rbr, rbl float32) {
-	if w < 0 {
-		w = -w
-		ox -= w
-	}
-	if h < 0 {
-		h = -h
-		oy -= h
-	}
+	ox, oy, w, h = normalizeRect(ox, oy, w, h)
 
 	outset := max(0, rtl, rtr, rbr, rbl)
 	ox, oy = ox-outset, oy-outset
@@ -121,14 +100,7 @@ func (r *Renderer) FillRect4R(target *ebiten.Image, ox, oy, w, h, rtl, rtr, rbr,
 // +softEdge] around the boundary, closely approximating a gaussian blur. When
 // negative, the softening will extend inwards [-softEdge, 0].
 func (r *Renderer) FillRectSoft(target *ebiten.Image, ox, oy, w, h, rounding, softEdge float32) {
-	if w < 0 {
-		w = -w
-		ox -= w
-	}
-	if h < 0 {
-		h = -h
-		oy -= h
-	}
+	ox, oy, w, h = normalizeRect(ox, oy, w, h)
 
 	// always make rounding negative (inwards)
 	if rounding > 0 {
@@ -296,14 +268,7 @@ var rectStrokeIndices = []uint32{
 func (r *Renderer) StrokeIntRect(target *ebiten.Image, rect image.Rectangle, inThickness, outThickness int, flags ...Flag) {
 	ox, oy := rect.Min.X, rect.Min.Y
 	w, h := rect.Dx(), rect.Dy()
-	if w < 0 {
-		w = -w
-		ox -= w
-	}
-	if h < 0 {
-		h = -h
-		oy -= h
-	}
+	ox, oy, w, h = normalizeRect(ox, oy, w, h)
 
 	colorMode := r.readOptInFlag(ColorIntrinsic, flags...)
 	if colorMode == noFlag {
@@ -379,14 +344,7 @@ func (r *Renderer) strokeIntInnerRect(target *ebiten.Image, ox, oy, w, h, thickn
 // with AABB, and makes colors "twist" around the border along the direction
 // of the underlying triangles.
 func (r *Renderer) StrokeRect(target *ebiten.Image, ox, oy, w, h, inThickness, outThickness, rounding float32, flags ...Flag) {
-	if w < 0 {
-		w = -w
-		ox -= w
-	}
-	if h < 0 {
-		h = -h
-		oy -= h
-	}
+	ox, oy, w, h = normalizeRect(ox, oy, w, h)
 
 	boundingMode, colorMode := r.readOptInFlagPair(AABB, ColorIntrinsic, flags...)
 	if boundingMode == noFlag {
