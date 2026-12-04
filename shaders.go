@@ -70,6 +70,10 @@ var shaderRectSoftBlur = shaderRef{src: shaderRectSoftBlurSrc}
 var shaderStrokeRectSrc []byte
 var shaderStrokeRect = shaderRef{src: shaderStrokeRectSrc}
 
+//go:embed shaders/shapes/poly/stroke_rect_4r.kage
+var shaderStrokeRect4RSrc []byte
+var shaderStrokeRect4R = shaderRef{src: shaderStrokeRect4RSrc}
+
 //go:embed shaders/shapes/poly/line.kage
 var shaderLineSrc []byte
 var shaderLine = shaderRef{src: shaderLineSrc}

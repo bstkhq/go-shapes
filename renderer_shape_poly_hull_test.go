@@ -74,3 +74,63 @@ func TestStrokeRectHoleHalfSize(t *testing.T) {
 		t.Fatalf("hole jumps when w == h: %v x %v vs %v x %v", halfW0, halfH0, halfW1, halfH1)
 	}
 }
+
+// Like TestStrokeRectHoleHalfSize, but with a different rounding on each
+// corner, where the hole is no longer centered. It only checks that the hole
+// never overlaps the stroke and stays inside the visible area.
+func TestStrokeRect4RHole(t *testing.T) {
+	// same as the distance in stroke_rect_4r.kage, with x and y relative to
+	// the rect center
+	cornerDistance := func(x, y, radius float64) float64 {
+		dx, dy := radius-x, radius-y
+		return math.Hypot(max(dx, 0), max(dy, 0)) + min(max(dx, dy), 0) - radius
+	}
+	distance := func(x, y, w, h float64, roundings [4]float32) float64 {
+		left, top, right, bottom := x+w/2, y+h/2, w/2-x, h/2-y
+		return max(
+			cornerDistance(left, top, float64(roundings[0])),
+			cornerDistance(right, top, float64(roundings[1])),
+			cornerDistance(right, bottom, float64(roundings[2])),
+			cornerDistance(left, bottom, float64(roundings[3])),
+		)
+	}
+
+	values := []float32{0, 3, 12, 30, 70, 150}
+	for w := float32(4); w <= 160; w += 13 {
+		for h := float32(4); h <= 160; h += 17 {
+			for thick := float32(1); thick <= 40; thick += 9 {
+				for i := range len(values) * len(values) * len(values) * len(values) {
+					var roundings [4]float32
+					combination := i
+					for corner := range roundings {
+						roundings[corner] = values[combination%len(values)]
+						combination /= len(values)
+					}
+					margins, visible := rect4RSDFMargins(w, h, roundings[0], roundings[1], roundings[2], roundings[3])
+					if !visible {
+						continue // nothing drawn
+					}
+					hole := strokeRect4RHole(w, h, thick, roundings, margins)
+					if hole.Min.X > hole.Max.X || hole.Min.Y > hole.Max.Y {
+						t.Fatalf("inverted hole for w=%v h=%v thickness=%v roundings=%v", w, h, thick, roundings)
+					}
+					visibleMin := PtF32(-w/2-margins.Left, -h/2-margins.Top)
+					visibleMax := PtF32(w/2+margins.Right, h/2+margins.Bottom)
+					if hole.Min.X < visibleMin.X || hole.Min.Y < visibleMin.Y || hole.Max.X > visibleMax.X || hole.Max.Y > visibleMax.Y {
+						t.Fatalf("hole outside the visible area for w=%v h=%v thickness=%v roundings=%v", w, h, thick, roundings)
+					}
+					if hole.Empty() {
+						continue // nothing skipped
+					}
+					W, H, T := float64(w), float64(h), float64(thick)
+					corners := [4]PointF32{hole.Min, {hole.Max.X, hole.Min.Y}, hole.Max, {hole.Min.X, hole.Max.Y}}
+					for _, corner := range corners {
+						if distance(float64(corner.X), float64(corner.Y), W, H, roundings) > -T+1e-3 {
+							t.Fatalf("hole overlaps the stroke for w=%v h=%v thickness=%v roundings=%v", w, h, thick, roundings)
+						}
+					}
+				}
+			}
+		}
+	}
+}

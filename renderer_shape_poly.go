@@ -69,17 +69,17 @@ func (r *Renderer) FillRect(target *ebiten.Image, ox, oy, w, h, rounding float32
 }
 
 // FillRect4R is like [Renderer.FillRect](), but allows setting the rounding of
-// each corner individually, in clockwise order starting from the top left.
+// each corner individually.
 //
 // The largest positive rounding expands all four sides by that amount.
-func (r *Renderer) FillRect4R(target *ebiten.Image, ox, oy, w, h, rtl, rtr, rbr, rbl float32) {
+func (r *Renderer) FillRect4R(target *ebiten.Image, ox, oy, w, h float32, corners Corners) {
 	ox, oy, w, h = normalizeRect(ox, oy, w, h)
 
-	outset := max(0, rtl, rtr, rbr, rbl)
+	outset := max(0, corners.TL, corners.TR, corners.BR, corners.BL)
 	ox, oy = ox-outset, oy-outset
 	w, h = w+2*outset, h+2*outset
 
-	inTL, inTR, inBR, inBL := abs(rtl), abs(rtr), abs(rbr), abs(rbl)
+	inTL, inTR, inBR, inBL := abs(corners.TL), abs(corners.TR), abs(corners.BR), abs(corners.BL)
 	margins, visible := rect4RSDFMargins(w, h, inTL, inTR, inBR, inBL)
 	if !visible {
 		return
@@ -367,22 +367,87 @@ func (r *Renderer) StrokeRect(target *ebiten.Image, ox, oy, w, h, inThickness, o
 }
 
 func (r *Renderer) strokeInnerRect(target *ebiten.Image, ox, oy, w, h, inThickness, rounding float32, boundingMode, colorMode Flag) {
-	if rounding < 0 {
-		// adjust for inner boundary
+	if rounding < 0 { // translate from inner stroke radius to outer radius
 		rounding = -(rounding - inThickness)
 	}
 
 	// rounding is unlimited, so big roundings shrink the shape until it
-	// disappears. like FillRect, we draw and map colors to the visible area
+	// disappears. draw area and corner colors follow this shape too
 	hmargin, vmargin, visible := rectSDFMargins(w, h, rounding, 0)
 	if !visible {
 		return
 	}
-	vx, vy, vw, vh := ox-hmargin, oy-vmargin, w+2*hmargin, h+2*vmargin
-
-	tox, toy := rectOriginF32(target.Bounds())
 	r.opts.Uniforms["InnerThickness"] = inThickness
 	r.opts.Uniforms["Rounding"] = rounding
+
+	var hole RectF32
+	if boundingMode == Hull {
+		// approximate an inner hole rect to improve the hull
+		holeHalfW, holeHalfH := strokeRectHoleHalfSize(w, h, inThickness, rounding)
+		cx, cy := ox+w/2, oy+h/2
+		hole = RectF32{Min: PtF32(cx-holeHalfW, cy-holeHalfH), Max: PtF32(cx+holeHalfW, cy+holeHalfH)}
+	}
+	margins := NewMargins(hmargin, vmargin)
+	r.drawStrokeRect(target, shaderStrokeRect.Load(), ox, oy, w, h, margins, hole, boundingMode, colorMode)
+}
+
+// StrokeRect4R is like [Renderer.StrokeRect](), but allows setting the
+// rounding of each corner individually.
+//
+// Supported flags: [AABB], [ColorIntrinsic]. Flags have the same behavior as
+// with [Renderer.StrokeRect]().
+func (r *Renderer) StrokeRect4R(target *ebiten.Image, ox, oy, w, h, inThickness, outThickness float32, corners Corners, flags ...Flag) {
+	ox, oy, w, h = normalizeRect(ox, oy, w, h)
+
+	boundingMode, colorMode := r.readOptInFlagPair(AABB, ColorIntrinsic, flags...)
+	if boundingMode == noFlag {
+		boundingMode = Hull
+	}
+	outThickness = warnZeroNegativeValue(r, outThickness)
+	inThickness = warnZeroNegativeValue(r, inThickness)
+	if outThickness+inThickness == 0 {
+		return
+	}
+
+	if outThickness > 0 {
+		ox -= outThickness
+		oy -= outThickness
+		w += outThickness * 2
+		h += outThickness * 2
+		inThickness += outThickness
+	}
+	roundings := [4]float32{corners.TL, corners.TR, corners.BR, corners.BL}
+	r.strokeInnerRect4R(target, ox, oy, w, h, inThickness, roundings, boundingMode, colorMode)
+}
+
+func (r *Renderer) strokeInnerRect4R(target *ebiten.Image, ox, oy, w, h, inThickness float32, roundings [4]float32, boundingMode, colorMode Flag) {
+	for i, rounding := range roundings {
+		if rounding < 0 { // translate from inner stroke radius to outer radius
+			roundings[i] = -(rounding - inThickness)
+		}
+	}
+
+	// like in strokeInnerRect, rounding can make the shape shrink or collapse.
+	// this is only the outer hull; later we also cut the inner hole
+	margins, visible := rect4RSDFMargins(w, h, roundings[0], roundings[1], roundings[2], roundings[3])
+	if !visible {
+		return
+	}
+	r.opts.Uniforms["InnerThickness"] = inThickness
+	r.opts.Uniforms["Roundings"] = roundings
+
+	hole := RectF32{}
+	if boundingMode == Hull {
+		// approximate an inner hole rect to improve the hull
+		hole = strokeRect4RHole(w, h, inThickness, roundings, margins).ShiftXY(ox+w/2, oy+h/2)
+	}
+	r.drawStrokeRect(target, shaderStrokeRect4R.Load(), ox, oy, w, h, margins, hole, boundingMode, colorMode)
+}
+
+// drawStrokeRect draws the outline for [Renderer.StrokeRect]() and
+// [Renderer.StrokeRect4R](), once the shader uniforms are set.
+func (r *Renderer) drawStrokeRect(target *ebiten.Image, shader *ebiten.Shader, ox, oy, w, h float32, margins Margins, hole RectF32, boundingMode, colorMode Flag) {
+	tox, toy := rectOriginF32(target.Bounds())
 
 	// Notes on bounding, measured on a desktop GPU (RTX 4060 Ti):
 	//  - The hull skips the empty center, but needs more vertices than AABB.
@@ -394,16 +459,14 @@ func (r *Renderer) strokeInnerRect(target *ebiten.Image, ox, oy, w, h, inThickne
 	//    was also tested. It processes 10-33% fewer pixels, but the extra
 	//    vertices made it slower except for many big, very rounded rects.
 	if boundingMode == Hull {
+		vx, vy := ox-margins.Left, oy-margins.Top
+		vw, vh := w+margins.Left+margins.Right, h+margins.Top+margins.Bottom
 		r.setDstRectCoords(vx, vy, vx+vw, vy+vh)
-		// skip drawing the central part of the rect, which the stroke leaves empty
-		holeHalfW, holeHalfH := strokeRectHoleHalfSize(w, h, inThickness, rounding)
-		cx, cy := ox+w/2, oy+h/2
-		iox, ioy, ifx, ify := cx-holeHalfW, cy-holeHalfH, cx+holeHalfW, cy+holeHalfH
 		r.vertices = append(r.vertices,
-			ebiten.Vertex{DstX: iox, DstY: ioy},
-			ebiten.Vertex{DstX: ifx, DstY: ioy},
-			ebiten.Vertex{DstX: ifx, DstY: ify},
-			ebiten.Vertex{DstX: iox, DstY: ify},
+			ebiten.Vertex{DstX: hole.Min.X, DstY: hole.Min.Y},
+			ebiten.Vertex{DstX: hole.Max.X, DstY: hole.Min.Y},
+			ebiten.Vertex{DstX: hole.Max.X, DstY: hole.Max.Y},
+			ebiten.Vertex{DstX: hole.Min.X, DstY: hole.Max.Y},
 		)
 
 		if r.singleClr || r.opts.Blend == ebiten.BlendClear {
@@ -422,7 +485,7 @@ func (r *Renderer) strokeInnerRect(target *ebiten.Image, ox, oy, w, h, inThickne
 		}
 
 		r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
-		target.DrawTrianglesShader32(r.vertices[:], rectStrokeIndices[:], shaderStrokeRect.Load(), &r.opts)
+		target.DrawTrianglesShader32(r.vertices[:], rectStrokeIndices[:], shader, &r.opts)
 		r.vertices = r.vertices[:4]
 	} else { // assume AABB
 		if colorMode == ColorIntrinsic {
@@ -431,7 +494,7 @@ func (r *Renderer) strokeInnerRect(target *ebiten.Image, ox, oy, w, h, inThickne
 		r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
 		// No ceil needed: the analytical shader reaches zero at the boundary, so
 		// every pixel center with non-zero output is inside it.
-		r.DrawRectShader(target, ox, oy, w, h, NewMargins(hmargin, vmargin), RegionExact, shaderStrokeRect.Load())
+		r.DrawRectShader(target, ox, oy, w, h, margins, RegionExact, shader)
 	}
 	clear(r.opts.Uniforms)
 }
@@ -443,14 +506,23 @@ func (r *Renderer) strokeInnerRect(target *ebiten.Image, ox, oy, w, h, inThickne
 // Finding the biggest hole is expensive, so we use a cheap approximation that
 // can be slightly smaller (see TestStrokeRectHoleHalfSize for the error). It
 // changes smoothly with the inputs, which avoids color jumps on animations.
-func strokeRectHoleHalfSize(w, h, inThickness, rounding float32) (halfW, halfH float32) {
+func strokeRectHoleHalfSize(w, h, inThickness, outRadius float32) (halfW, halfH float32) {
 	if 2*inThickness >= min(w, h) {
 		return 0, 0 // the stroke fills the whole rect
 	}
 
+	x, y := strokeRectHoleCorner(w, h, inThickness, outRadius)
+	return max(x, 0), max(y, 0)
+}
+
+// strokeRectHoleCorner is a helper for strokeRect* functions that computes
+// the half width and half height of a hole for a rect with the given size and
+// outRadius on all corners. The half sizes can be negative when the corner
+// curves overlap.
+func strokeRectHoleCorner(w, h, inThickness, outRadius float32) (holeHalfWidth, holeHalfHeight float32) {
 	// radius and center of the corner curves, relative to the rect center.
-	// rounding is unlimited, so the curves can overlap and collapse the shape
-	radius := max(rounding-inThickness, 0)
+	// outRadius is unlimited, so the curves can overlap and collapse the shape
+	radius := max(outRadius-inThickness, 0)
 	curveX := w/2.0 - inThickness - radius
 	curveY := h/2.0 - inThickness - radius
 	if radius == 0 {
@@ -460,7 +532,48 @@ func strokeRectHoleHalfSize(w, h, inThickness, rounding float32) (halfW, halfH f
 	// direction from the curve center to the point the hole will touch
 	dirX, dirY := curveY+math.Sqrt2*radius, curveX+math.Sqrt2*radius
 	scale := radius / float32(math.Sqrt(float64(dirX*dirX+dirY*dirY)))
-	return max(curveX+dirX*scale, 0), max(curveY+dirY*scale, 0)
+	return curveX + dirX*scale, curveY + dirY*scale
+}
+
+// strokeRect4RHole computes the rectangular area inside a stroked rect with
+// independent roundings that we can skip when drawing. This is the multiple
+// roundings version of [strokeRectHoleHalfSize], and unlike there, the hole is
+// not necessarily centered on the original rectangle. The result is relative to
+// the rect center.
+//
+// If the hole edges end up crossing, both collapse to their midpoint. If the
+// stroke covers the whole rect, the hole collapses to the center of the visible
+// area given by margins.
+func strokeRect4RHole(w, h, inThickness float32, roundings [4]float32, margins Margins) RectF32 {
+	visible := RectF32{
+		Min: PtF32(-w/2-margins.Left, -h/2-margins.Top),
+		Max: PtF32(w/2+margins.Right, h/2+margins.Bottom),
+	}
+	if 2*inThickness >= min(w, h) {
+		center := visible.Center()
+		return RectF32{Min: center, Max: center} // the stroke fills the whole rect
+	}
+
+	tlX, tlY := strokeRectHoleCorner(w, h, inThickness, roundings[0])
+	trX, trY := strokeRectHoleCorner(w, h, inThickness, roundings[1])
+	brX, brY := strokeRectHoleCorner(w, h, inThickness, roundings[2])
+	blX, blY := strokeRectHoleCorner(w, h, inThickness, roundings[3])
+	hole := RectF32{Min: PtF32(-min(tlX, blX), -min(tlY, trY)), Max: PtF32(min(trX, brX), min(blY, brY))}
+
+	// sanitize edges if they cross each other (fall back to the midpoint)
+	if hole.Min.X > hole.Max.X {
+		hole.Min.X = (hole.Min.X + hole.Max.X) / 2
+		hole.Max.X = hole.Min.X
+	}
+	if hole.Min.Y > hole.Max.Y {
+		hole.Min.Y = (hole.Min.Y + hole.Max.Y) / 2
+		hole.Max.Y = hole.Min.Y
+	}
+	// big roundings can shrink the visible area more than strokeRectHoleCorner
+	// accounts for. keep the hole inside it, or the triangles would overlap
+	hole.Min.X, hole.Max.X = clamp(hole.Min.X, visible.Min.X, visible.Max.X), clamp(hole.Max.X, visible.Min.X, visible.Max.X)
+	hole.Min.Y, hole.Max.Y = clamp(hole.Min.Y, visible.Min.Y, visible.Max.Y), clamp(hole.Max.Y, visible.Min.Y, visible.Max.Y)
+	return hole
 }
 
 // FillTriangle draws a smooth filled triangle using the given vertices and an

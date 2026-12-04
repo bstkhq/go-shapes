@@ -18,13 +18,13 @@ func TestFillRect4RCopyBounds(t *testing.T) {
 		want  color.RGBA
 	}
 	tests := []struct {
-		name      string
-		roundings [4]float32
-		samples   []sample
+		name    string
+		corners Corners
+		samples []sample
 	}{
 		{
-			name:      "asymmetric inset",
-			roundings: [4]float32{-120, 0, 0, 0},
+			name:    "asymmetric inset",
+			corners: Corners{TL: -120},
 			samples: []sample{
 				{image.Pt(0, 90), background},  // left of the visible bounds
 				{image.Pt(95, 0), background},  // above the visible bounds
@@ -33,8 +33,8 @@ func TestFillRect4RCopyBounds(t *testing.T) {
 			},
 		},
 		{
-			name:      "bottom-right inset",
-			roundings: [4]float32{0, 0, -120, 0},
+			name:    "bottom-right inset",
+			corners: Corners{BR: -120},
 			samples: []sample{
 				{image.Pt(99, 9), background},
 				{image.Pt(4, 99), background},
@@ -43,8 +43,8 @@ func TestFillRect4RCopyBounds(t *testing.T) {
 			},
 		},
 		{
-			name:      "intersecting adjacent corners",
-			roundings: [4]float32{-80, -80, 0, 0},
+			name:    "intersecting adjacent corners",
+			corners: Corners{TL: -80, TR: -80},
 			samples: []sample{
 				{image.Pt(50, 5), background},
 				{image.Pt(10, 6), color.RGBA{}},
@@ -52,8 +52,8 @@ func TestFillRect4RCopyBounds(t *testing.T) {
 			},
 		},
 		{
-			name:      "intersecting opposite corners",
-			roundings: [4]float32{-170, 0, -170, 0},
+			name:    "intersecting opposite corners",
+			corners: Corners{TL: -170, BR: -170},
 			samples: []sample{
 				{image.Pt(42, 50), background},
 				{image.Pt(50, 42), background},
@@ -63,8 +63,8 @@ func TestFillRect4RCopyBounds(t *testing.T) {
 			},
 		},
 		{
-			name:      "uniform overlapping corners",
-			roundings: [4]float32{-80, -80, -80, -80},
+			name:    "uniform overlapping corners",
+			corners: Corners{TL: -80, TR: -80, BR: -80, BL: -80},
 			samples: []sample{
 				{image.Pt(5, 50), background},
 				{image.Pt(50, 5), background},
@@ -74,9 +74,9 @@ func TestFillRect4RCopyBounds(t *testing.T) {
 			},
 		},
 		{
-			name:      "collapsed",
-			roundings: [4]float32{-180, 0, -180, 0},
-			samples:   []sample{{image.Pt(50, 50), background}},
+			name:    "collapsed",
+			corners: Corners{TL: -180, BR: -180},
+			samples: []sample{{image.Pt(50, 50), background}},
 		},
 	}
 
@@ -87,8 +87,7 @@ func TestFillRect4RCopyBounds(t *testing.T) {
 		for _, test := range tests {
 			target := ebiten.NewImage(100, 100)
 			target.Fill(background)
-			roundings := test.roundings
-			r.FillRect4R(target, 0, 0, 100, 100, roundings[0], roundings[1], roundings[2], roundings[3])
+			r.FillRect4R(target, 0, 0, 100, 100, test.corners)
 			got := pixcheck.Read(target)
 			for _, sample := range test.samples {
 				if pixel := got.RGBAAt(sample.point.X, sample.point.Y); pixel != sample.want {

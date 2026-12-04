@@ -523,7 +523,7 @@ func TestFillRect4R(t *testing.T) {
 		if ctx.SpacePressed {
 			ctx.Renderer.Options().Blend = ebiten.BlendCopy
 		}
-		ctx.Renderer.FillRect4R(canvas, x, y, w, h, rtl, rtr, rbr, rbl)
+		ctx.Renderer.FillRect4R(canvas, x, y, w, h, Corners{TL: rtl, TR: rtr, BR: rbr, BL: rbl})
 		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
 		ctx.Renderer.SetColorF32A(ScaleAlphaF32A(tcWhite, 0.65))
 		ctx.Renderer.StrokeRect(canvas, x, y, w, h, 1, 0, 0, AABB)
@@ -680,6 +680,56 @@ func TestStrokeRect(t *testing.T) {
 		colorSets.Apply(ctx.Renderer)
 		ctx.Renderer.StrokeRect(canvas, ox, oy, w, h, inThick, outThick, r, flags...)
 		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
+	}
+
+	app := NewTestApp(updater, drawer)
+	if err := ebiten.RunGame(app); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// go test -tags interactive -run ^TestStrokeRect4R$ . -count 1
+func TestStrokeRect4R(t *testing.T) {
+	rtl, rtr, rbr, rbl := float32(48), float32(-24), float32(0), float32(12)
+	var inThick, outThick float32 = 8, 4
+	var flags flagList
+
+	updater := func(ctx TestAppCtx) {
+		rtl = updateParam(ctx, ebiten.KeyDigit1, rtl, -160, 160, 4)
+		rtr = updateParam(ctx, ebiten.KeyDigit2, rtr, -160, 160, 4)
+		rbr = updateParam(ctx, ebiten.KeyDigit3, rbr, -160, 160, 4)
+		rbl = updateParam(ctx, ebiten.KeyDigit4, rbl, -160, 160, 4)
+		inThick = updateParam(ctx, ebiten.KeyI, inThick, 0, 80, 2)
+		outThick = updateParam(ctx, ebiten.KeyO, outThick, 0, 80, 2)
+		flags.UpdateFlag(AABB, ebiten.KeyH)
+		flags.UpdateFlag(ColorIntrinsic, ebiten.KeyC) // only allowed while Hull is in use
+	}
+	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
+		canvas.Fill(backTestColor)
+		info := fmt.Sprintf(
+			"Top left: %+.0f [1], top right: %+.0f [2]\n"+
+				"Bottom left: %+.0f [4], bottom right: %+.0f [3]\n"+
+				"Thickness: in %.0f [I], out %.0f [O]\n"+
+				"AABB: %t [H], ColorIntrinsic: %t [C]",
+			rtl, rtr, rbl, rbr, inThick, outThick, flags.Has(AABB), flags.Has(ColorIntrinsic),
+		)
+		ctx.Renderer.SetColorF32A(tcWhite)
+		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
+
+		const w, h = 320, 200
+		cw, ch := rectSizeF32(canvas.Bounds())
+		ox, oy := (cw-w)/2, (ch-h)/2
+		if ctx.SpacePressed {
+			ctx.Renderer.Options().Blend = ebiten.BlendCopy
+		}
+		tcsPastel4.Apply(ctx.Renderer)
+		corners := Corners{TL: rtl, TR: rtr, BR: rbr, BL: rbl}
+		ctx.Renderer.StrokeRect4R(canvas, ox, oy, w, h, inThick, outThick, corners, flags...)
+		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
+
+		// the rect before the stroke thickness is applied
+		ctx.Renderer.SetColorF32A(ScaleAlphaF32A(tcWhite, 0.65))
+		ctx.Renderer.StrokeRect(canvas, ox, oy, w, h, 1, 0, 0, AABB)
 	}
 
 	app := NewTestApp(updater, drawer)

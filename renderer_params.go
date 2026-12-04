@@ -27,6 +27,20 @@ func NewMargins(horz, vert float32) Margins {
 	}
 }
 
+// Corners is a helper struct for operations that need specific values per
+// corner, like rounding in [Renderer.FillRect4R]().
+type Corners struct {
+	TL, TR, BR, BL float32
+}
+
+func CornersTB(top, bottom float32) Corners {
+	return Corners{TL: top, TR: top, BR: bottom, BL: bottom}
+}
+
+func CornersLR(left, right float32) Corners {
+	return Corners{TL: left, TR: right, BR: right, BL: left}
+}
+
 // ShaderRegionMode controls how rectangular shader geometry is submitted to
 // the GPU. See [RegionExact] and [RegionExpanded] for the available policies
 // and their safety implications.
