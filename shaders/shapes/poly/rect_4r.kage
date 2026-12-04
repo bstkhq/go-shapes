@@ -1,0 +1,31 @@
+//kage:unit pixels
+package main
+
+var Roundings vec4 // inward radii in clockwise order from the top left
+
+func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+	const AAMargin = 1.333
+
+	rectOrigin := customVAs.xy
+	rectSize := customVAs.zw
+
+	offsetToCornerTL := (targetCoords.xy - imageDstOrigin()) - rectOrigin
+	offsetToCornerBR := rectSize - offsetToCornerTL
+	topLeftDist := distanceToCorner(offsetToCornerTL, Roundings[0])
+	topRightDist := distanceToCorner(vec2(offsetToCornerBR.x, offsetToCornerTL.y), Roundings[1])
+	bottomRightDist := distanceToCorner(offsetToCornerBR, Roundings[2])
+	bottomLeftDist := distanceToCorner(vec2(offsetToCornerTL.x, offsetToCornerBR.y), Roundings[3])
+
+	// intersect the four rounded quadrants using max
+	boundaryDist := max(max(topLeftDist, topRightDist), max(bottomRightDist, bottomLeftDist))
+	alpha := 1.0 - smoothstep(-AAMargin, 0, boundaryDist)
+	alpha = pow(alpha, 1.0/2.2)
+	return color * alpha
+}
+
+func distanceToCorner(offsetToCorner vec2, radius float) float {
+	toArcCenter := vec2(radius) - offsetToCorner
+	outDist := length(max(toArcCenter, 0))
+	inDist := min(max(toArcCenter.x, toArcCenter.y), 0)
+	return outDist + inDist - radius
+}
