@@ -16,9 +16,9 @@ type Margins struct {
 
 var NoMargins = Margins{}
 
-// NewMargins returns symmetrical margins with Left=horz, Right=horz,
-// Top=vert, Bottom=vert.
-func NewMargins(horz, vert float32) Margins {
+// MarginsHV returns symmetrical margins with Left=horz, Right=horz, Top=vert,
+// Bottom=vert.
+func MarginsHV(horz, vert float32) Margins {
 	return Margins{
 		Left:   horz,
 		Right:  horz,

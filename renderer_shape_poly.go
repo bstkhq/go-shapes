@@ -61,7 +61,7 @@ func (r *Renderer) FillRect(target *ebiten.Image, ox, oy, w, h, rounding float32
 	tox, toy := rectOriginF32(target.Bounds())
 	r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
 	r.opts.Uniforms["Rounding"] = rounding
-	margins := NewMargins(hmargin, vmargin)
+	margins := MarginsHV(hmargin, vmargin)
 	// No ceil needed: the analytical shader reaches zero at the boundary, so
 	// every pixel center with non-zero output is inside it.
 	r.DrawRectShader(target, ox, oy, w, h, margins, RegionExact, shaderRect.Load())
@@ -136,7 +136,7 @@ func (r *Renderer) FillRectSoft(target *ebiten.Image, ox, oy, w, h, rounding, so
 	r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
 	r.opts.Uniforms["InRounding"] = -rounding
 	r.opts.Uniforms["BlurRadius"] = softEdge
-	r.DrawRectShader(target, ox, oy, w, h, NewMargins(hmargin, vmargin), regionMode, shader)
+	r.DrawRectShader(target, ox, oy, w, h, MarginsHV(hmargin, vmargin), regionMode, shader)
 	clear(r.opts.Uniforms)
 }
 
@@ -387,7 +387,7 @@ func (r *Renderer) strokeInnerRect(target *ebiten.Image, ox, oy, w, h, inThickne
 		cx, cy := ox+w/2, oy+h/2
 		hole = RectF32{Min: PtF32(cx-holeHalfW, cy-holeHalfH), Max: PtF32(cx+holeHalfW, cy+holeHalfH)}
 	}
-	margins := NewMargins(hmargin, vmargin)
+	margins := MarginsHV(hmargin, vmargin)
 	r.drawStrokeRect(target, shaderStrokeRect.Load(), ox, oy, w, h, margins, hole, boundingMode, colorMode)
 }
 

@@ -40,7 +40,7 @@ func (r *Renderer) MorphExpansion(target *ebiten.Image, mask *ebiten.Image, ox, 
 		// The epsilon helps include centers exactly on the boundary.
 		margin = thickness + morphMarginEpsilon
 	}
-	margins := NewMargins(margin, margin)
+	margins := MarginsHV(margin, margin)
 	r.DrawImgShader(target, mask, ox, oy, margins, RegionExact, shaderMorphExpansion.Load())
 }
 
@@ -159,5 +159,5 @@ func (r *Renderer) MorphOutline(target *ebiten.Image, mask *ebiten.Image, ox, oy
 	if thickness > 0 && clampBorders != Clamp { // see Clamp docs above
 		margin = morphDistance + morphOutlineExtraReach + morphMarginEpsilon
 	}
-	r.DrawImgShader(target, mask, ox, oy, NewMargins(margin, margin), RegionExact, shaderMorphOutline.Load())
+	r.DrawImgShader(target, mask, ox, oy, MarginsHV(margin, margin), RegionExact, shaderMorphOutline.Load())
 }

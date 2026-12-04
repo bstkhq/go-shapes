@@ -56,7 +56,7 @@ func rect4RSDFMargins(w, h float32, inTL, inTR, inBR, inBL float32) (margins Mar
 	// all roundings equal: handle through rectSDFMargins
 	if inTL == inTR && inTL == inBR && inTL == inBL {
 		horzMargin, vertMargin, visible := rectSDFMargins(w, h, inTL, 0)
-		return NewMargins(horzMargin, vertMargin), visible
+		return MarginsHV(horzMargin, vertMargin), visible
 	}
 
 	// compute how far one side moves inward. For the left side, the near
