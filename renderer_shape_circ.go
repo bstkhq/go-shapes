@@ -255,8 +255,9 @@ func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx,
 }
 
 // cleanStrokeRadiusThickness converts negative thicknesses (inner) to positive
-// (outer), and collapses thicknesses to zero if the circle stroke can become a
-// single filled circle
+// (outer). Once the inner edge is past the center by aaMargin, the hole has
+// faded out, so the stroke collapses into a single filled circle with zero
+// thickness. Negative radiuses collapse too.
 //
 // notice than negative radiuses are not reported as a warning, because in the
 // stroke case, unlike with fill, independent animation of thickness and radius
@@ -266,30 +267,41 @@ func cleanStrokeRadiusThickness(radius, thickness float32) (float32, float32) {
 		thickness = -thickness
 		radius -= thickness / 2.0
 	}
-	if thickness/2.0 >= radius {
+	if radius-thickness/2.0 <= -aaMargin || radius < 0 {
 		radius = max(radius+thickness/2.0, 0)
 		thickness = 0.0
 	}
 	return radius, thickness
 }
 
-// StrokeArc draws an arc of the given radius. For stroking full circles and
-// rings, consider [Renderer.StrokeCircle]() instead.
+// StrokeArc draws an arc of the given radius. If thickness > 0, the stroke
+// extends [-thickness/2, thickness/2] around the radius. If thickness < 0, the
+// stroke goes from [-thickness, 0], and stops at the center.
+//
+// For stroking full circles and rings, consider [Renderer.StrokeCircle]()
+// instead.
 func (r *Renderer) StrokeArc(target *ebiten.Image, cx, cy, radius, startRads, endRads, thickness float64) {
-	if thickness <= 0 {
-		if thickness < 0 {
-			r.Warnings.report(WarnNegativeValueOpSkipped, thickness)
-		}
+	if thickness == 0 {
 		return
 	}
 
 	if radius < 0 {
 		r.Warnings.report(WarnNegativeValueZeroed, radius)
-		thickness += radius
-		radius = 0
-		if thickness <= 0 {
-			return
+		if thickness > 0 {
+			thickness += radius
 		}
+		radius = 0
+	}
+	if thickness < 0 {
+		// the shader draws the stroke centered on the radius, so the radius
+		// moves to the middle of the stroke. the inner edge can go past the
+		// center by aaMargin, where the hole has faded out, but no further than
+		// the radius, or the middle would be negative and break the arc
+		inRadius := max(radius+thickness, -min(aaMargin, radius))
+		radius, thickness = (inRadius+radius)/2, radius-inRadius
+	}
+	if thickness <= 0 {
+		return
 	}
 
 	// normalize radians
@@ -625,9 +637,6 @@ func (r *Renderer) strokeEllipse(target *ebiten.Image, shader *ebiten.Shader, cx
 	if thickness < 0 {
 		inEdge, outEdge = thickness, 0
 	}
-	if inEdge <= -min(horzRadius, vertRadius) {
-		inEdge = -1e6 // the stroke covers the center, so it has no hole
-	}
 	r.opts.Uniforms["InEdge"] = inEdge
 	r.opts.Uniforms["OutEdge"] = outEdge
 	r.drawEllipse(target, shader, cx, cy, horzRadius, vertRadius, outEdge+margin, rads)
@@ -651,8 +660,8 @@ func (r *Renderer) drawEllipse(target *ebiten.Image, shader *ebiten.Shader, cx, 
 		r.setDstRectCoords(cx-horzRadius-margin, cy-vertRadius-margin, cx+horzRadius+margin, cy+vertRadius+margin)
 		r.opts.Uniforms["Radians"] = 0
 	} else {
-		// growing the rotated bounds by margin on each side covers everything up
-		// to margin outside the edge
+		// growing the rotated bounds by margin on each side covers everything
+		// up to margin outside the edge
 		hRadiusF64, vRadiusF64 := float64(horzRadius), float64(vertRadius)
 		rs, rc := math.Sincos(rads)
 		halfWidth := float32(math.Hypot(hRadiusF64*rc, vRadiusF64*rs)) + margin

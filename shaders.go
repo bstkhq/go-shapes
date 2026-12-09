@@ -26,6 +26,10 @@ func (s *shaderRef) loadOnce() {
 	}
 }
 
+// aaMargin is the standard antialiasing margin of the shape shaders, in pixels.
+// The shaders keep their own copy of it.
+const aaMargin = 1.333
+
 //go:embed shaders/default.kage
 var shaderDefaultSrc []byte
 var shaderDefault = shaderRef{src: shaderDefaultSrc}

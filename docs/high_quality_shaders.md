@@ -68,6 +68,7 @@ All characteristics of a shader must be well defined, consistent and clearly spe
 - The rounding for a rounded rectangle shader must be exact. If you pass a radius of 6 and you overlap a circle of radius 6 on the corner, the two must match exactly. It's surprisingly easy to do this incorrectly, be off by one or two pixels due to padding, bound adjustments or others.
 - A blur shader can't just "blur around the given radius". A blur must have a specific standard deviation, and if that's hardcoded, it should be as consistent as possible among different blur methods.
 - We use smoothstep over a 1.333 margin as the anti-aliasing margin for most shapes that require it.
+- When strokes are anti-aliased, holes don't close exactly when the inner edge reaches the center, but over the next 1.333px. This is intended and accepted for smoothness and consistency between shaders, even if it's not the most exact behavior, geometrically speaking.
 
 ## Example case: drawing a triangle
 

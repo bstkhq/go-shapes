@@ -64,7 +64,7 @@ func TestEllipsesAgainstReference(t *testing.T) {
 				r.StrokeEllipse(target, cx, cy, float32(e.horzRadius), float32(e.vertRadius), float32(thickness), e.rads)
 			},
 			func(p pixel, e ellipse) float64 {
-				inEdge, outEdge := refStrokeEdges(thickness, e.horzRadius, e.vertRadius)
+				inEdge, outEdge := refStrokeEdges(thickness)
 				return refSolidAlpha(max(p.dist-outEdge, inEdge-p.dist))
 			},
 		})
@@ -75,7 +75,7 @@ func TestEllipsesAgainstReference(t *testing.T) {
 				r.StrokeEllipseSoft(target, cx, cy, float32(e.horzRadius), float32(e.vertRadius), float32(stroke.thickness), float32(stroke.softEdge), e.rads)
 			},
 			func(p pixel, e ellipse) float64 {
-				inEdge, outEdge := refStrokeEdges(stroke.thickness, e.horzRadius, e.vertRadius)
+				inEdge, outEdge := refStrokeEdges(stroke.thickness)
 				if stroke.softEdge < 0 {
 					ringDist := max(p.dist-outEdge, inEdge-p.dist)
 					return refFadeAlpha(max(ringDist-stroke.softEdge, 0), -stroke.softEdge)
@@ -156,17 +156,12 @@ func gray(alpha float64) color.RGBA {
 
 // refStrokeEdges returns the distances from the ellipse edge to the inner and
 // outer edges of a stroke with the given thickness, as documented on
-// [Renderer.StrokeEllipse](). A stroke that covers the center has no inner
-// edge.
-func refStrokeEdges(thickness, horzRadius, vertRadius float64) (inEdge, outEdge float64) {
-	inEdge, outEdge = -thickness/2, thickness/2
+// [Renderer.StrokeEllipse]().
+func refStrokeEdges(thickness float64) (inEdge, outEdge float64) {
 	if thickness < 0 {
-		inEdge, outEdge = thickness, 0
+		return thickness, 0
 	}
-	if inEdge <= -min(horzRadius, vertRadius) {
-		inEdge = math.Inf(-1)
-	}
-	return inEdge, outEdge
+	return -thickness / 2, thickness / 2
 }
 
 // refEllipseBruteForceDistance returns the signed distance from (x, y) to the
@@ -232,4 +227,27 @@ func refFadeAlpha(fadeDist, blurRadius float64) float64 {
 func refErfSDF(sdf, radius float64) float64 {
 	sigma := max(radius/3, 0.001)
 	return 0.5 * (1 - math.Erf(sdf/(sigma*math.Sqrt2)))
+}
+
+// A full turn of StrokeArc must draw the same ring as StrokeCircle, which
+// handles negative thickness and strokes past the center with its own code.
+func TestStrokeArcFullTurnMatchesCircle(t *testing.T) {
+	strokes := []struct{ radius, thickness float64 }{
+		{40, 10}, {40, -10}, {40, -40}, {40, -41}, {40, -60}, {10, -2}, {0.5, -3},
+		{10, 20}, {10, 21}, {10, 24}, {0, 2},
+	}
+	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 1}}
+	pixcheck.Run(t, func() {
+		r := NewRenderer()
+		r.SetColor(color.RGBA{255, 255, 255, 255})
+		for _, stroke := range strokes {
+			arc := ebiten.NewImage(120, 120)
+			r.StrokeArc(arc, 60.3, 59.6, stroke.radius, 0, 2*math.Pi, stroke.thickness)
+			circle := ebiten.NewImage(120, 120)
+			r.StrokeCircle(circle, 60.3, 59.6, float32(stroke.radius), float32(stroke.thickness))
+			label := fmt.Sprintf("radius %v, thickness %v", stroke.radius, stroke.thickness)
+			report.CompareRGBA(label, pixcheck.Read(arc), pixcheck.Read(circle))
+		}
+	})
+	report.Check(t)
 }

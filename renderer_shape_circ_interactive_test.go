@@ -246,29 +246,48 @@ func TestStrokeCircleSoft(t *testing.T) {
 
 // go test -tags interactive -run ^TestStrokeArc$ . -count 1
 func TestStrokeArc(t *testing.T) {
+	var animatedThickness bool
 	var startRads, endRads = 0.2, RadsBottomRight
-	var thickness, radius float32 = 16.0, 96.0
+	var radius, thickness float32 = 96.0, 16.0
 
 	updater := func(ctx TestAppCtx) {
-		ebiten.SetWindowTitle(fmt.Sprintf(
-			"%s  [startRads: %.02f (S), endRads: %.02f (E), thickness: %.02f (T), radius: %.02f (R)]",
-			ctx.Title(), startRads, endRads, thickness, radius,
-		))
+		radius = updateParam(ctx, ebiten.KeyR, radius, 0, 256.0, 16.0)
+		thickness = updateParam(ctx, ebiten.KeyT, thickness, -128.0, 128.0, 2.0)
+		animatedThickness = updateToggle(ctx, ebiten.KeyK, animatedThickness)
 		startRads = updateParam(ctx, ebiten.KeyS, startRads, 0, 2*math.Pi, math.Pi/6.0)
 		endRads = updateParam(ctx, ebiten.KeyE, endRads, 0, 2*math.Pi, math.Pi/6.0)
-		thickness = updateParam(ctx, ebiten.KeyT, thickness, 0, 32.0, 2.0)
-		radius = updateParam(ctx, ebiten.KeyR, radius, 0, 256.0, 16.0)
 	}
 	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
-		w, h := rectSizeF32(canvas.Bounds())
-		cx, cy := w/2.0, h/2.0
+		canvas.Fill(backTestColor)
+		info := fmt.Sprintf(
+			"Radius: %.02f [R]\n"+
+				"Thickness: %.02f [T], anim: %t [K]\n"+
+				"Rads: %.02f [S] to %.02f [E]\n"+
+				"Reference sector: hold [Q]",
+			radius, thickness, animatedThickness, startRads, endRads,
+		)
 		ctx.Renderer.SetColorF32A(tcWhite)
-		ctx.Renderer.StrokeArc(canvas, float64(cx), float64(cy), float64(radius), startRads, endRads, float64(thickness))
+		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
 
-		ctx.Renderer.SetColorF32A(ScaleAlphaF32A(tcMagenta, 0.5))
-		ctx.Renderer.FillRadialSector(canvas, float32(cx), float32(cy), 0, float32(radius), startRads, endRads, 0)                  // reference
-		ctx.Renderer.StrokeLine(canvas, PtF32(16+thickness, 16+thickness), PtF32(16+thickness, 16+max(32, thickness*4)), thickness) // for thickness
-		ctx.Renderer.FillCircle(canvas, cx-radius, cy, thickness)                                                                   // for thickness
+		var st float32
+		if animatedThickness {
+			st = float32(-8.0 + ctx.DistAnim(16.0, 1.0))
+		}
+		if ctx.SpacePressed {
+			ctx.Renderer.Options().Blend = ebiten.BlendCopy
+		}
+
+		cw, ch := rectSizeF32(canvas.Bounds())
+		cx, cy := cw/2, ch/2
+		tcsVivid4.Apply(ctx.Renderer)
+		ctx.Renderer.StrokeArc(canvas, float64(cx), float64(cy), float64(radius), startRads, endRads, float64(thickness+st))
+		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
+
+		// the sector up to the radius, to see where the stroke sits
+		if ebiten.IsKeyPressed(ebiten.KeyQ) {
+			ctx.Renderer.SetColorF32A(ScaleAlphaF32A(tcMagenta, 0.5))
+			ctx.Renderer.FillRadialSector(canvas, cx, cy, 0, radius, startRads, endRads, 0)
+		}
 	}
 
 	app := NewTestApp(updater, drawer)

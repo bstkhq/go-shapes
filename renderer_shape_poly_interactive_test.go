@@ -644,7 +644,7 @@ func TestStrokeRect(t *testing.T) {
 		tcsSingle("HalfWhite", ScaleAlphaF32A(tcWhite, 0.5)), // overlapping triangles would show brighter
 	)
 	var w, h, inThick, outThick, rounding float32 = 240, 160, 12, 0, 60
-	var animate bool
+	var animate, animateThick bool
 
 	updater := func(ctx TestAppCtx) {
 		w = updateParam(ctx, ebiten.KeyW, w, 40, 600, 20)
@@ -652,6 +652,7 @@ func TestStrokeRect(t *testing.T) {
 		inThick = updateParam(ctx, ebiten.KeyI, inThick, 0, 80, 2)
 		outThick = updateParam(ctx, ebiten.KeyO, outThick, 0, 80, 2)
 		rounding = updateParam(ctx, ebiten.KeyR, rounding, -40, 300, 4)
+		animateThick = updateToggle(ctx, ebiten.KeyK, animateThick)
 		flags.UpdateFlag(AABB, ebiten.KeyA)
 		flags.UpdateFlag(ColorIntrinsic, ebiten.KeyC) // only allowed while Hull is in use! (for testing)
 		colorSets.Update(ebiten.KeyS)
@@ -664,10 +665,14 @@ func TestStrokeRect(t *testing.T) {
 		if animate {
 			r = float32(ctx.DistAnim(float64(min(w, h)), 0.5))
 		}
+		inThickNow := inThick
+		if animateThick {
+			inThickNow = max(inThick-8+float32(ctx.DistAnim(16, 1.0)), 0)
+		}
 		info := fmt.Sprintf(
-			"Size: %.0fx%.0f [W/H]\nThickness: %.0f (%.0f/%.0f) [I/O]\nRounding: %.1f [R]\nAnimate rounding: %t [M]\n"+
+			"Size: %.0fx%.0f [W/H]\nThickness: %.1f (%.1f/%.0f) [I/O], anim: %t [K]\nRounding: %.1f [R]\nAnimate rounding: %t [M]\n"+
 				"AABB: %t [A]\nColorIntrinsic: %t [C]\nColorSet: %s [S]",
-			w, h, inThick+outThick, inThick, outThick, r, animate, flags.Has(AABB), flags.Has(ColorIntrinsic), colorSets.Info(),
+			w, h, inThickNow+outThick, inThickNow, outThick, animateThick, r, animate, flags.Has(AABB), flags.Has(ColorIntrinsic), colorSets.Info(),
 		)
 		ctx.Renderer.SetColorF32A(tcWhite)
 		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
@@ -678,7 +683,7 @@ func TestStrokeRect(t *testing.T) {
 			ctx.Renderer.Options().Blend = ebiten.BlendCopy
 		}
 		colorSets.Apply(ctx.Renderer)
-		ctx.Renderer.StrokeRect(canvas, ox, oy, w, h, inThick, outThick, r, flags...)
+		ctx.Renderer.StrokeRect(canvas, ox, oy, w, h, inThickNow, outThick, r, flags...)
 		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
 	}
 
