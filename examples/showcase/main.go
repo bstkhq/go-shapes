@@ -20,17 +20,16 @@ const ParamColumnGap = 0.03 // relative to the parameter row width
 
 const (
 	InfoCenter         = "< Page %d/%d >"
-	InfoLeftUnfocused  = "Use right/left arrows to navigate pages\nClick on panels to play with parameters"
-	InfoLeftFocused    = "Click and drag to adjust parameters\nRight-click and drag to automate sliders\nMiddle-click to change slider automation speed\n\nPress [BACKSPACE] to go back"
-	InfoRightUnfocused = "Fullscreen [F11]\nExit [ESC]\n"
-	InfoRightFocused   = "Fullscreen [F11]\nClose Panel [ESC]"
+	InfoLeftUnfocused  = "Click on panels to play with parameters"
+	InfoLeftFocused    = "Click and drag to adjust parameters\nRight-click and drag to automate sliders\nMiddle-click to change slider automation speed"
+	InfoRightUnfocused = "Exit [ESC]\nFullscreen [F11]"
+	InfoRightFocused   = "Back [ESC]\nFullscreen [F11]"
 )
 
 var (
 	ColorBackground = color.RGBA{0, 1, 4, 255}
 	ColorPanel      = color.RGBA{30, 26, 52, 255}
 	ColorText       = [4]float32{1.0, 1.0, 1.0, 1.0}
-	ColorTextMuted  = [4]float32{0.6, 0.6, 0.6, 1.0}
 
 	ColorHoverHalo   = [2][4]float32{{0.55, 0.3, 0.55, 0.55}, {0.45, 0.4, 0.45, 0.45}} // top, bottom
 	ColorHoverBorder = [2][4]float32{{0.5, 0.5, 0.5, 0.5}, {0.5, 0.45, 0.5, 0.5}}      // top, bottom
@@ -56,6 +55,11 @@ type Showcase struct {
 	Pages    []Page
 	Renderer *shapes.Renderer
 	index    int
+
+	footerColorsArea [2]shapes.PointF32 // container of the color selector
+	footerNavArea    [2]shapes.PointF32 // container of the navigation buttons
+	nav              Parameter          // navigation buttons, rebuilt by refreshNav when the view changes
+	navForPanel      bool               // whether nav has the buttons for an open panel
 }
 
 func NewShowcase() *Showcase {
@@ -72,6 +76,7 @@ func NewShowcase() *Showcase {
 			// pageUtility(), // text, scale, draw shader
 		},
 	}
+	show.nav = newNav(false)
 	show.Renderer.Warnings.SetHandler(shapes.NewWarningLogOnceHandler())
 	show.Reset()
 	return &show
@@ -94,6 +99,7 @@ func (s *Showcase) Reset() {
 }
 
 var Oscs [3]float64 // used by all params, 0...2*math.Pi
+var ColorOptions = NewOptions("", false, "Theme", "White", "Alpha", "Pastel", "Vivid", "Fresh", "Dusk").AtOptions("Theme")
 
 func (s *Showcase) Update() error {
 	Oscs[0] += 0.010
@@ -103,50 +109,151 @@ func (s *Showcase) Update() error {
 		Oscs[i] = math.Mod(Oscs[i], 2*math.Pi)
 	}
 
-	focused := s.Pages[s.index].HasFocusedPanel()
-	switch {
-	case !focused && inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft):
-		s.Pages[s.index].Reset()
-		s.index = (s.index - 1)
-		if s.index < 0 {
-			s.index = len(s.Pages) - 1
-		}
-	case !focused && inpututil.IsKeyJustPressed(ebiten.KeyArrowRight):
-		s.Pages[s.index].Reset()
-		s.index = (s.index + 1) % len(s.Pages)
-	case inpututil.IsKeyJustPressed(ebiten.KeyF11):
+	page := &s.Pages[s.index]
+	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		ebiten.SetFullscreen(!ebiten.IsFullscreen())
 	}
 
+	step := 0 // panel/page change
+	switch {
+	case inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft):
+		step = -1
+	case inpututil.IsKeyJustPressed(ebiten.KeyArrowRight):
+		step = +1
+	}
+
+	// footer
+	ColorOptions.Update(true)
+	s.nav.Update(true)
+	if s.nav.Clicked >= 0 {
+		switch s.nav.Options[s.nav.Clicked] {
+		case NavPrev:
+			step = -1
+		case NavNext:
+			step = +1
+		case NavReset:
+			page.Panels[page.focus].Reset()
+		case NavBack:
+			page.Unfocus()
+		}
+	}
+	if step != 0 {
+		if page.HasFocusedPanel() {
+			page.changePanel(step)
+		} else {
+			s.changePage(step)
+		}
+	}
+
+	// unfocus panel if clicking on the background
+	x, y := ebiten.CursorPosition()
+	cursor := shapes.PtF32(x, y)
+	onFooter := ptInArea(cursor, s.footerColorsArea) || ptInArea(cursor, s.footerNavArea)
+	if page.HasFocusedPanel() && inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) && !onFooter &&
+		!ptInArea(cursor, page.Panels[page.focus].area) {
+		page.Unfocus()
+	}
 	if err := s.Pages[s.index].Update(); err != nil {
 		return err
 	}
 
+	// update cursor shape
+	if s.Pages[s.index].Pointing || ColorOptions.Pointing || s.nav.Pointing {
+		ebiten.SetCursorShape(ebiten.CursorShapePointer)
+	} else {
+		ebiten.SetCursorShape(ebiten.CursorShapeDefault)
+	}
+
+	s.refreshNav() // after any focus change, so the next draw matches
 	return nil
 }
 
+// navigation button labels
+const (
+	NavPrev  = "  Prev  "
+	NavNext  = "  Next  "
+	NavReset = "Reset"
+	NavBack  = "Back"
+)
+
+func (s *Showcase) changePage(delta int) {
+	s.Pages[s.index].Reset()
+	s.index = wrapIndex(s.index+delta, len(s.Pages))
+}
+
+// refreshNav rebuilds the navigation buttons if a panel was opened or closed
+func (s *Showcase) refreshNav() {
+	focused := s.Pages[s.index].HasFocusedPanel()
+	if focused != s.navForPanel {
+		s.nav, s.navForPanel = newNav(focused), focused
+	}
+}
+
+func newNav(forPanel bool) Parameter {
+	nav := NewOptions("", false, NavPrev, NavNext)
+	if forPanel {
+		nav = NewOptions("", false, NavReset, NavBack, NavPrev, NavNext)
+	}
+	nav.Momentary, nav.AlignRight = true, true
+	return nav
+}
+
 func (s *Showcase) Draw(canvas *ebiten.Image) {
-	const TitlePanelsRatio = 0.1333
+	const TitlePanelsRatio = 0.115
+	const FooterRatio = 0.077
 	subCanvas, region := s.getCanvasRegion(canvas)
 	subCanvas.Fill(ColorBackground)
 
-	headerRegion, panelsRegion := region, region
+	headerRegion, panelsRegion, footerRegion := region, region, region
 	height := region[1].Y - region[0].Y
 	headerRegion[1].Y = headerRegion[0].Y + height*TitlePanelsRatio
+	footerRegion[0].Y = footerRegion[1].Y - height*FooterRatio
 	panelsRegion[0].Y = headerRegion[1].Y
+	panelsRegion[1].Y = footerRegion[0].Y
 
-	s.drawHeader(subCanvas, headerRegion, areaSize(panelsRegion).Y*PanelGap*0.5)
+	s.drawHeader(subCanvas, headerRegion, height, areaSize(panelsRegion).Y*PanelGap*0.5)
 	s.Pages[s.index].DrawPanels(subCanvas, panelsRegion, s.Renderer)
+	s.drawFooter(subCanvas, footerRegion, panelsRegion)
 }
 
-func (s *Showcase) drawHeader(target *ebiten.Image, area [2]shapes.PointF32, yOffset float32) {
-	const TitleScale = 0.333
-	const TitleInterspacing = 0.05
-	const InfoScale = 0.17
-	const Margin = 0.1
+// draws the color selector and the nav buttons
+func (s *Showcase) drawFooter(target *ebiten.Image, area, panelsArea [2]shapes.PointF32) {
+	gap, panelSize := panelGrid(panelsArea)
+	s.footerColorsArea[0] = shapes.PtF32(area[0].X+gap, area[0].Y+gap/2)
+	s.footerColorsArea[1] = shapes.PtF32(s.footerColorsArea[0].X+panelSize.X*2+gap, area[1].Y-gap)
+	s.footerNavArea[0] = shapes.PtF32(s.footerColorsArea[1].X+gap, s.footerColorsArea[0].Y)
+	s.footerNavArea[1] = shapes.PtF32(s.footerNavArea[0].X+panelSize.X*2+gap, s.footerColorsArea[1].Y)
+	s.drawFooterBox(target, s.footerColorsArea, panelSize, &ColorOptions)
+	s.drawFooterBox(target, s.footerNavArea, panelSize, &s.nav)
+}
+
+func (s *Showcase) drawFooterBox(target *ebiten.Image, box [2]shapes.PointF32, panelSize shapes.PointF32, param *Parameter) {
+	const RowHeight = 0.72 // relative to the container height
+
+	boxSize := areaSize(box)
+	s.Renderer.SetColor(ColorPanel)
+	rounding := fluidScale(panelSize.Y, 75, 5, 0.75) // same as panels
+	s.Renderer.FillRect(target, box[0].X, box[0].Y, boxSize.X, boxSize.Y, -rounding)
+
+	margin := fluidScale(panelSize.Y, 100, 8, 0.5) // same as panels
+	rowHeight := boxSize.Y * RowHeight
+	rowY := box[0].Y + (boxSize.Y-rowHeight)/2
+	rowArea := [2]shapes.PointF32{
+		shapes.PtF32(box[0].X+margin, rowY),
+		shapes.PtF32(box[1].X-margin, rowY+rowHeight),
+	}
+	param.Draw(target, rowArea, s.Renderer)
+}
+
+// text sizes are relative to the screen height
+func (s *Showcase) drawHeader(target *ebiten.Image, area [2]shapes.PointF32, screenHeight, yOffset float32) {
+	const TitleScale = 0.0444
+	const TitleInterspacing = 0.0067
+	const InfoScale = 0.0227
+	const Margin = 0.0133
 
 	size := area[1].Sub(area[0])
-	margin := size.Y * Margin
+	margin := screenHeight * Margin
 
 	infoRight, infoLeft := InfoRightUnfocused, InfoLeftUnfocused
 	if s.Pages[s.index].HasFocusedPanel() {
@@ -154,8 +261,8 @@ func (s *Showcase) drawHeader(target *ebiten.Image, area [2]shapes.PointF32, yOf
 	}
 
 	// left info
-	s.Renderer.SetColorF32A(ColorTextMuted)
-	txtOpts := shapes.TextOpts(shapes.Font().ScaleOf(size.Y*InfoScale), shapes.TopLeft)
+	s.Renderer.SetColorF32A(ColorMutedText)
+	txtOpts := shapes.TextOpts(shapes.Font().ScaleOf(screenHeight*InfoScale), shapes.TopLeft)
 	txtOpts.Align = shapes.TopLeft.Snap(shapes.CapLine)
 	s.Renderer.Text(target, infoLeft, area[0].X+margin, area[0].Y+margin, txtOpts)
 
@@ -164,11 +271,11 @@ func (s *Showcase) drawHeader(target *ebiten.Image, area [2]shapes.PointF32, yOf
 	s.Renderer.Text(target, infoRight, area[1].X-margin, area[0].Y+margin, txtOpts)
 
 	// center title and info
-	titleOpts := shapes.TextOpts(shapes.Font().ScaleOf(size.Y*TitleScale), shapes.TopCenter)
+	titleOpts := shapes.TextOpts(shapes.Font().ScaleOf(screenHeight*TitleScale), shapes.TopCenter)
 	title := s.Pages[s.index].Title
 	_, titleHeight := s.Renderer.TextSize(title, titleOpts)
 	_, subHeight := s.Renderer.TextSize(InfoCenter, txtOpts)
-	comboHeight := titleHeight + subHeight + size.Y*TitleInterspacing
+	comboHeight := titleHeight + subHeight + screenHeight*TitleInterspacing
 
 	ctr := area[0].Add(size.Scale(0.5))
 	txtOpts.Align = shapes.BottomCenter
@@ -206,6 +313,8 @@ type Page struct {
 	Title  string
 	Panels []Panel
 	focus  int
+
+	Pointing bool // whether the cursor was over something clickable on the last update
 }
 
 func (p *Page) Reset() {
@@ -215,8 +324,11 @@ func (p *Page) Reset() {
 	}
 }
 
-func (p *Page) HasFocusedPanel() bool {
-	return p.focus >= 0
+func (p *Page) HasFocusedPanel() bool { return p.focus >= 0 }
+func (p *Page) Unfocus()              { p.focus = -1 }
+
+func (p *Page) changePanel(delta int) {
+	p.focus = wrapIndex(p.focus+delta, len(p.Panels))
 }
 
 func (p *Page) Update() error {
@@ -228,8 +340,8 @@ func (p *Page) Update() error {
 	if p.HasFocusedPanel() {
 		focusPanel := &p.Panels[p.focus]
 		focusPanel.Update(true)
-		if back || (click && !focusPanel.Hovered) {
-			p.focus = -1
+		if back {
+			p.Unfocus()
 		}
 		showPointer = focusPanel.Pointing
 		for i := range focusPanel.liveParams {
@@ -254,32 +366,33 @@ func (p *Page) Update() error {
 		}
 	}
 
-	if showPointer {
-		ebiten.SetCursorShape(ebiten.CursorShapePointer)
-	} else {
-		ebiten.SetCursorShape(ebiten.CursorShapeDefault)
-	}
-
+	p.Pointing = showPointer
 	return nil
 }
 
-func (p *Page) DrawPanels(target *ebiten.Image, area [2]shapes.PointF32, renderer *shapes.Renderer) {
+// panelGrid returns the gap between panels and the size of each panel in the
+// 4x3 grid that fills the given area. The footer goes right below the grid, so
+// the area has no gap at the bottom.
+func panelGrid(area [2]shapes.PointF32) (gap float32, panelSize shapes.PointF32) {
 	size := areaSize(area)
-	itsp := size.Y * PanelGap
+	gap = size.Y * PanelGap
+	return gap, shapes.PtF32((size.X-5.0*gap)/4.0, (size.Y-3.0*gap)/3.0)
+}
 
+func (p *Page) DrawPanels(target *ebiten.Image, area [2]shapes.PointF32, renderer *shapes.Renderer) {
+	itsp, panelSize := panelGrid(area)
 	offset := shapes.PtF32(itsp, itsp)
 	if p.HasFocusedPanel() {
-		p.Panels[p.focus].SetArea(padArea(area, offset))
-		p.Panels[p.focus].Draw(target, renderer)
+		p.Panels[p.focus].SetArea([2]shapes.PointF32{area[0].Add(offset), area[1].AddXY(-itsp, 0)})
+		p.Panels[p.focus].Draw(target, renderer, true)
 	} else {
-		panelSize := shapes.PtF32((size.X-5.0*itsp)/4.0, (size.Y-4.0*itsp)/3.0)
 		panelDelta := panelSize.Add(offset)
 		baseCoords := area[0].Add(offset)
 		for i := range p.Panels {
 			cell := shapes.PtF32(i%4, i/4)
 			coords := baseCoords.Add(panelDelta.Mul(cell))
 			p.Panels[i].SetArea([2]shapes.PointF32{coords, coords.Add(panelSize)})
-			p.Panels[i].Draw(target, renderer)
+			p.Panels[i].Draw(target, renderer, false)
 		}
 	}
 }
@@ -294,21 +407,19 @@ type Panel struct {
 	Parameters []Parameter
 	Points     []shapes.PointF32 // initial draggable points, relative to the effect area
 
-	liveParams       []*Parameter
-	livePoints       []shapes.PointF32
-	ctxPoints        []shapes.PointF32 // livePoints in absolute coordinates, for RenderContext
-	numParamRows     int
-	foreground       bool
-	area             [2]shapes.PointF32 // origin, end
-	effectArea       [2]shapes.PointF32
-	isDraggingPoints bool // guards against false positives on panel open and slider adjustments
+	liveParams   []*Parameter
+	livePoints   []shapes.PointF32
+	ctxPoints    []shapes.PointF32 // livePoints in absolute coordinates, for RenderContext
+	numParamRows int
+	area         [2]shapes.PointF32 // origin, end
+	effectArea   [2]shapes.PointF32
+	draggedPoint int // index of the point being dragged, or -1
 
 	Hovered  bool
 	Pointing bool // whether the cursor was over draggable points on the last update
 }
 
 func (p *Panel) Reset() {
-	p.foreground = false
 	p.liveParams = p.liveParams[:0]
 	p.numParamRows = 0
 	for i := range p.Parameters {
@@ -320,7 +431,7 @@ func (p *Panel) Reset() {
 		p.liveParams = append(p.liveParams, &param)
 	}
 	p.livePoints = append(p.livePoints[:0], p.Points...)
-	p.isDraggingPoints = false
+	p.draggedPoint = -1
 }
 
 func (p *Panel) SetArea(area [2]shapes.PointF32) {
@@ -328,7 +439,6 @@ func (p *Panel) SetArea(area [2]shapes.PointF32) {
 }
 
 func (p *Panel) Update(foreground bool) {
-	p.foreground = foreground
 	for _, param := range p.liveParams {
 		param.Update(foreground)
 	}
@@ -339,32 +449,35 @@ func (p *Panel) Update(foreground bool) {
 
 	p.Pointing = false
 	if !foreground || len(p.livePoints) == 0 {
-		p.isDraggingPoints = false
+		p.draggedPoint = -1
 		return
 	}
 
-	// only presses that start over the effect area can drag points
-	onEffect := ptInArea(cursor, p.effectArea)
-	p.isDraggingPoints = (inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) && onEffect) ||
-		(p.isDraggingPoints && ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft))
-	p.Pointing = onEffect || p.isDraggingPoints
-	if p.isDraggingPoints {
-		p.snapClosestPoint(cursor)
+	closest, closestDist := p.closestPoint(cursor)
+	switch {
+	case !ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft):
+		p.draggedPoint = -1
+	case inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) && ptInArea(cursor, p.effectArea):
+		// only presses that start over the effect area can drag points
+		p.draggedPoint = closest
+	}
+	p.Pointing = closestDist <= handleRadius(p.effectArea)*1.666 || p.draggedPoint >= 0
+	if p.draggedPoint >= 0 {
+		rel := cursor.Sub(p.effectArea[0]).Div(areaSize(p.effectArea))
+		p.livePoints[p.draggedPoint] = shapes.PtF32(min(max(rel.X, 0), 1), min(max(rel.Y, 0), 1))
 	}
 }
 
-func (p *Panel) snapClosestPoint(cursor shapes.PointF32) {
+func (p *Panel) closestPoint(pt shapes.PointF32) (closestIndex int, pixelsDist float32) {
 	size := areaSize(p.effectArea)
-	rel := cursor.Sub(p.effectArea[0]).Div(size)
-	rel = shapes.PtF32(min(max(rel.X, 0), 1), min(max(rel.Y, 0), 1))
 	closest, closestDist := 0, float32(math.MaxFloat32)
-	for i, pt := range p.livePoints {
-		dist := pt.Sub(rel).Mul(size).Length() // measured in pixels, not relative units
+	for i, rel := range p.livePoints {
+		dist := p.effectArea[0].Add(rel.Mul(size)).Sub(pt).Length()
 		if dist < closestDist {
 			closest, closestDist = i, dist
 		}
 	}
-	p.livePoints[closest] = rel
+	return closest, closestDist
 }
 
 type RenderContext struct {
@@ -384,13 +497,13 @@ func (ctx *RenderContext) GetParam(name string) *Parameter {
 	return nil
 }
 
-func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
+func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer, foreground bool) {
 	const HighlightRadius = 0.225
 
 	// surface
 	size := areaSize(p.area)
-	rounding := fluidScale(size.Y, 75, 5, 0.75)
-	if p.Hovered && !p.foreground {
+	rounding := fluidScale(size.Y, 100, 5, 0.7)
+	if p.Hovered && !foreground {
 		hBorder := size.Y * 0.015
 		renderer.SetColorF32A(ColorHoverBorder[0], 0, 1)
 		renderer.SetColorF32A(ColorHoverBorder[1], 2, 3)
@@ -408,7 +521,7 @@ func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
 	paramHeight := size.Y * 0.04
 	paramGap := paramHeight * 0.1
 	paramsHeight := float32(p.numParamRows)*(paramHeight+paramGap) - paramGap
-	if p.foreground {
+	if foreground {
 		effectArea[1].Y -= paramsHeight
 	}
 	effectSize := areaSize(effectArea)
@@ -430,7 +543,7 @@ func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
 		Renderer:   renderer,
 		Parameters: p.liveParams,
 		Points:     p.ctxPoints,
-		Foreground: p.foreground,
+		Foreground: foreground,
 	}
 	p.Renderer(target, ctx)
 
@@ -438,7 +551,7 @@ func (p *Panel) Draw(target *ebiten.Image, renderer *shapes.Renderer) {
 	p.drawTitle(target, renderer, titleArea)
 
 	// params
-	if p.foreground {
+	if foreground {
 		for _, param := range p.liveParams {
 			rowArea := paramsArea
 			rowArea[0].Y += float32(param.row) * (paramHeight + paramGap)
@@ -469,16 +582,51 @@ func (p *Panel) drawTitle(target *ebiten.Image, renderer *shapes.Renderer, title
 }
 
 // ---- render helpers ----
-// Handles shared by the render functions.
+// Colors and handles shared by the render functions.
+
+var clrSet = [][4][4]float32{
+	{{0.85, 0.6, 1.0, 1.0}, {0.955, 0.88, 1.0, 1.0}, {1.0, 1.0, 1.0, 1.0}, {0.895, 0.72, 1.0, 1.0}},  // Theme
+	{{1.0, 1.0, 1.0, 1.0}, {1.0, 1.0, 1.0, 1.0}, {1.0, 1.0, 1.0, 1.0}, {1.0, 1.0, 1.0, 1.0}},         // White
+	{{0.15, 0.15, 0.15, 0.15}, {1.0, 1.0, 1.0, 1.0}, {1.0, 1.0, 1.0, 1.0}, {0.15, 0.15, 0.15, 0.15}}, // Alpha
+	{{1.0, 0.83, 0.5, 1.0}, {0.5, 1.0, 1.0, 1.0}, {0.45, 0.68, 0.9, 1.0}, {1.0, 0.7, 0.95, 1.0}},     // Pastel
+	{{1.0, 0.0, 1.0, 1.0}, {0.25, 0.75, 0.75, 1.0}, {0.25, 1.0, 0.0, 1.0}, {1.0, 0.25, 0.25, 1.0}},   // Vivid
+	{{0.2, 0.72, 0.68, 1.0}, {0.78, 0.9, 0.38, 1.0}, {0.2, 0.72, 0.68, 1.0}, {0.78, 0.9, 0.38, 1.0}}, // Fresh
+	{{1.0, 0.45, 0.35, 1.0}, {1.0, 0.82, 0.3, 1.0}, {0.12, 0.18, 0.5, 1.0}, {0.12, 0.18, 0.5, 1.0}},  // Dusk
+}
+
+// applyColorSet sets the vertex colors selected on ColorOptions
+func applyColorSet(ctx RenderContext) {
+	for index, on := range ColorOptions.OptionsOn {
+		if on && index < len(clrSet) {
+			setVertexColors(ctx.Renderer, clrSet[index])
+			return
+		}
+	}
+	ctx.Renderer.SetColorF32A([4]float32{1, 1, 1, 1})
+}
+
+func setVertexColors(renderer *shapes.Renderer, clrs [4][4]float32) {
+	for v, clr := range clrs {
+		renderer.SetColorF32A(clr, v)
+	}
+}
+
+func handleRadius(effectArea [2]shapes.PointF32) float32 {
+	return areaSize(effectArea).Y * 0.02
+}
 
 // draw translucent white rings on panel points if Handles param is active
 func drawHandles(target *ebiten.Image, ctx RenderContext) {
 	if !ctx.Foreground || !ctx.GetParam("Handles").IsOn("Show") {
 		return
 	}
-	size := areaSize(ctx.Area)
-	radius := min(size.X, size.Y) * 0.02
-	ctx.Renderer.SetColorF32(0.6, 0.6, 0.6, 0.6) // semitransparent white
+	radius := handleRadius(ctx.Area)
+	ctx.Renderer.SetColor(ColorPanel)
+	ctx.Renderer.ScaleAlphaBy(0.5)
+	for _, pt := range ctx.Points { // contrast blur
+		ctx.Renderer.StrokeCircleSoft(target, pt.X, pt.Y, radius, radius*0.5, radius)
+	}
+	ctx.Renderer.SetColorF32(0.7, 0.7, 0.7, 0.7) // semitransparent white
 	for _, pt := range ctx.Points {
 		ctx.Renderer.StrokeCircle(target, pt.X, pt.Y, radius, radius*0.5)
 	}
@@ -487,6 +635,11 @@ func drawHandles(target *ebiten.Image, ctx RenderContext) {
 // ---- misc helpers ----
 // PointF32 is used for element positions, areas and layouting. This section
 // contains a few helpers for common operations.
+
+// wrapIndex brings index back into [0, n), wrapping around at both ends
+func wrapIndex(index, n int) int {
+	return ((index % n) + n) % n
+}
 
 func areaSize(area [2]shapes.PointF32) shapes.PointF32 {
 	return area[1].Sub(area[0])
