@@ -112,6 +112,9 @@ func (r *Renderer) SetColorF32A(color [4]float32, vertexIndices ...int) {
 
 // ScaleAlphaBy adjusts the vertex colors by multiplying them by alphaFactor.
 func (r *Renderer) ScaleAlphaBy(alphaFactor float32) {
+	if alphaFactor == 1.0 {
+		return // unchanged
+	}
 	for i := range r.vertices {
 		r.vertices[i].ColorR *= alphaFactor
 		r.vertices[i].ColorG *= alphaFactor

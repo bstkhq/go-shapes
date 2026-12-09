@@ -2,19 +2,19 @@
 package main
 
 var FastApprox bool // see ellipse.kage
-// InEdge and OutEdge are the distances from the ellipse edge to the inner and
-// outer edges of the ring, negative inside the ellipse. Unlike in
-// circle_stroke.kage, the radius can't be moved to center the ring, because
-// changing the radii of an ellipse changes its shape, not only its size.
-var InEdge float
-var OutEdge float
 
 func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
 	radius := customVAs.xy // horz and vert radius
+	// inEdge and outEdge are the distances from the ellipse edge to the inner
+	// and outer edges of the ring, negative inside the ellipse. Unlike in
+	// circle_stroke.kage, the radius can't be moved to center the ring,
+	// because changing the radii of an ellipse changes its shape, not only its
+	// size.
+	inEdge, outEdge := customVAs.z, customVAs.w
 
 	const AAMargin = 1.333
 	dist := distanceToEllipse(fromCenter, radius)
-	ringDist := max(dist-OutEdge, InEdge-dist)
+	ringDist := max(dist-outEdge, inEdge-dist)
 	alpha := 1.0 - smoothstep(-AAMargin, 0, ringDist)
 	alpha = pow(alpha, 1.0/2.2)
 	return color * alpha

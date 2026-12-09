@@ -50,11 +50,12 @@ func TestEllipsesAgainstReference(t *testing.T) {
 			func(r *Renderer, target *ebiten.Image, cx, cy float32, e ellipse) {
 				r.FillEllipseSoft(target, cx, cy, float32(e.horzRadius), float32(e.vertRadius), float32(softEdge), e.rads)
 			},
-			func(p pixel, _ ellipse) float64 {
+			func(p pixel, e ellipse) float64 {
 				if softEdge < 0 {
 					return refFadeAlpha(max(p.dist-softEdge, 0), -softEdge)
 				}
-				return refErfSDF(p.dist, softEdge)
+				gain := softEllipseGain(float32(e.horzRadius), float32(e.vertRadius), float32(softEdge))
+				return refErfSDF(p.dist, softEdge) * float64(gain)
 			},
 		})
 	}
@@ -80,15 +81,14 @@ func TestEllipsesAgainstReference(t *testing.T) {
 					ringDist := max(p.dist-outEdge, inEdge-p.dist)
 					return refFadeAlpha(max(ringDist-stroke.softEdge, 0), -stroke.softEdge)
 				}
+				// the outer shape minus the hole, each with its own gain
 				blur := stroke.softEdge
-
-				// same estimate of the hole's far side as
-				// ellipse_stroke_soft_blur.kage
-				holeX, holeY := max(e.horzRadius+inEdge, 1e-4), max(e.vertRadius+inEdge, 1e-4)
-				qx, qy := max(math.Abs(p.x), 1e-4), max(math.Abs(p.y), 1e-4)
-				holeWidth := 2 * math.Hypot(qx, qy) / math.Hypot(qx/holeX, qy/holeY)
-				hole := refErfSDF(p.dist-inEdge, blur) - refErfSDF(p.dist-inEdge+holeWidth, blur)
-				return min(max(refErfSDF(p.dist-outEdge, blur)-hole, 0), 1)
+				outGain := float64(softEllipseGain(float32(e.horzRadius+outEdge), float32(e.vertRadius+outEdge), float32(blur)))
+				holeGain := 0.0
+				if min(e.horzRadius, e.vertRadius)+inEdge > 0 {
+					holeGain = float64(softEllipseGain(float32(e.horzRadius+inEdge), float32(e.vertRadius+inEdge), float32(blur)))
+				}
+				return outGain * min(max(refErfSDF(p.dist-outEdge, blur)-holeGain/outGain*refErfSDF(p.dist-inEdge, blur), 0), 1)
 			},
 		})
 	}
@@ -252,4 +252,130 @@ func TestStrokeArcFullTurnMatchesCircle(t *testing.T) {
 		}
 	})
 	report.Check(t)
+}
+
+// FillCircleSoft and FillEllipseSoft must look like a real gaussian blur of
+// the hard shape, also for shapes that shrink to nothing. The soft blur treats
+// the edge as straight, which leaves an error of up to ~16/255 on shapes about
+// as big as their blur, so the tolerance is loose. Long ellipses are left out,
+// because their tips stay too bright.
+func TestFillSoftAgainstBlur(t *testing.T) {
+	shapes := []struct{ horzRadius, vertRadius, rads, softEdge float64 }{
+		{0, 0, 0, 12}, {0.5, 0.5, 0, 12}, {2, 2, 0, 12}, {6, 6, 0, 12}, {16, 16, 0, 12}, {3, 3, 0, 6}, {40, 40, 0, 24},
+		{4, 1, 0.5, 12}, {8, 3, 0.3, 20}, {2, 0.5, 0, 6}, {6, 3, 1.1, 12},
+	}
+	const Size = 160
+	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 20}}
+	pixcheck.Run(t, func() {
+		r := NewRenderer()
+		r.SetColor(color.RGBA{255, 255, 255, 255})
+		for _, shape := range shapes {
+			cx, cy := Size/2+0.3, Size/2-0.4
+			rs, rc := math.Sincos(shape.rads)
+			want := refBlurredShape(Size, shape.softEdge/3, func(x, y float64) bool {
+				x, y = x-cx, y-cy
+				x, y = x*rc-y*rs, x*rs+y*rc // same rotation as the shaders
+				x, y = x/shape.horzRadius, y/shape.vertRadius
+				return x*x+y*y <= 1
+			})
+			label := fmt.Sprintf("radii %v %v, rads %v, softEdge %v", shape.horzRadius, shape.vertRadius, shape.rads, shape.softEdge)
+			got := ebiten.NewImage(Size, Size)
+			r.FillEllipseSoft(got, float32(cx), float32(cy), float32(shape.horzRadius), float32(shape.vertRadius), float32(shape.softEdge), shape.rads)
+			report.CompareRGBA("ellipse, "+label, pixcheck.Read(got), want)
+			if shape.horzRadius != shape.vertRadius {
+				continue
+			}
+			for _, flags := range [][]Flag{nil, {Hull}} {
+				got := ebiten.NewImage(Size, Size)
+				r.FillCircleSoft(got, float32(cx), float32(cy), float32(shape.horzRadius), float32(shape.softEdge), flags...)
+				report.CompareRGBA(fmt.Sprintf("circle, %s, flags %v", label, flags), pixcheck.Read(got), want)
+			}
+		}
+	})
+	report.Check(t)
+}
+
+// StrokeCircleSoft must look like a real gaussian blur of the hard ring. Like
+// in TestFillSoftAgainstBlur, the tolerance is loose.
+func TestStrokeCircleSoftAgainstBlur(t *testing.T) {
+	strokes := []struct{ radius, thickness, softEdge float64 }{
+		{40, 10, 12}, {30, 2, 12}, {10, 4, 12}, {20, -8, 12}, {3, 2, 12}, {16, 24, 6}, {6, 30, 10},
+	}
+	const Size = 160
+	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 20}}
+	pixcheck.Run(t, func() {
+		r := NewRenderer()
+		r.SetColor(color.RGBA{255, 255, 255, 255})
+		for _, stroke := range strokes {
+			cx, cy := Size/2+0.3, Size/2-0.4
+			outRadius, inRadius := stroke.radius+stroke.thickness/2, stroke.radius-stroke.thickness/2
+			if stroke.thickness < 0 {
+				outRadius, inRadius = stroke.radius, stroke.radius+stroke.thickness
+			}
+			want := refBlurredShape(Size, stroke.softEdge/3, func(x, y float64) bool {
+				d := math.Hypot(x-cx, y-cy)
+				return d <= outRadius && d >= inRadius
+			})
+			for _, flags := range [][]Flag{nil, {AABB}} {
+				got := ebiten.NewImage(Size, Size)
+				r.StrokeCircleSoft(got, float32(cx), float32(cy), float32(stroke.radius), float32(stroke.thickness), float32(stroke.softEdge), flags...)
+				label := fmt.Sprintf("radius %v, thickness %v, softEdge %v, flags %v", stroke.radius, stroke.thickness, stroke.softEdge, flags)
+				report.CompareRGBA(label, pixcheck.Read(got), want)
+			}
+		}
+	})
+	report.Check(t)
+}
+
+// refBlurredShape returns a size x size image of a hard shape blurred with a
+// gaussian. The shape's coverage is sampled 6x6 times per pixel, and the
+// coverage is then blurred by rows and columns.
+func refBlurredShape(size int, sigma float64, inside func(x, y float64) bool) *image.RGBA {
+	const Samples = 6
+	coverage := make([]float64, size*size)
+	for y := range size {
+		for x := range size {
+			count := 0
+			for sy := range Samples {
+				for sx := range Samples {
+					if inside(float64(x)+(float64(sx)+0.5)/Samples, float64(y)+(float64(sy)+0.5)/Samples) {
+						count++
+					}
+				}
+			}
+			coverage[y*size+x] = float64(count) / (Samples * Samples)
+		}
+	}
+
+	reach := int(math.Ceil(4 * sigma))
+	kernel := make([]float64, 2*reach+1)
+	kernelSum := 0.0
+	for i := range kernel {
+		d := float64(i - reach)
+		kernel[i] = math.Exp(-d * d / (2 * sigma * sigma))
+		kernelSum += kernel[i]
+	}
+	rows := make([]float64, size*size)
+	for y := range size {
+		for x := range size {
+			for i, weight := range kernel {
+				if sx := x + i - reach; sx >= 0 && sx < size {
+					rows[y*size+x] += weight / kernelSum * coverage[y*size+sx]
+				}
+			}
+		}
+	}
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	for y := range size {
+		for x := range size {
+			value := 0.0
+			for i, weight := range kernel {
+				if sy := y + i - reach; sy >= 0 && sy < size {
+					value += weight / kernelSum * rows[sy*size+x]
+				}
+			}
+			img.SetRGBA(x, y, gray(value))
+		}
+	}
+	return img
 }

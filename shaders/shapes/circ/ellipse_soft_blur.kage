@@ -2,13 +2,13 @@
 package main
 
 var FastApprox bool // see ellipse.kage
-var BlurRadius float
 
 func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
 	radius := customVAs.xy // horz and vert radius
+	blurRadius := customVAs.z
 
 	dist := distanceToEllipse(fromCenter, radius)
-	return color * erfApproxSDF(dist, BlurRadius)
+	return color * erfApproxSDF(dist, blurRadius)
 }
 
 // see ellipse.kage for details

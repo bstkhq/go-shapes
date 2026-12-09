@@ -2,16 +2,15 @@
 package main
 
 var FastApprox bool // see ellipse.kage
-var InEdge float     // see ellipse_stroke.kage
-var OutEdge float    // see ellipse_stroke.kage
 var BlurRadius float // can be zero or positive (inwards softening)
 
 func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
-	radius := customVAs.xy // horz and vert radius
+	radius := customVAs.xy                      // horz and vert radius
+	inEdge, outEdge := customVAs.z, customVAs.w // see ellipse_stroke.kage
 
 	// fades from the ring shrunk by the soft edge, like ellipse_soft_in.kage
 	dist := distanceToEllipse(fromCenter, radius)
-	ringDist := max(dist-OutEdge, InEdge-dist)
+	ringDist := max(dist-outEdge, inEdge-dist)
 	fadeDist := max(ringDist+BlurRadius, 0)
 	sigma := BlurRadius / 3.0
 	sigma2 := max(2.0*sigma*sigma, 0.001) // max required to avoid /0

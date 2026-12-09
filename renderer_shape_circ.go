@@ -37,9 +37,9 @@ func (r *Renderer) FillCircle(target *ebiten.Image, cx, cy, radius float32, flag
 
 	bounding, colorMode := r.readOptInFlagPair(Hull, ColorIntrinsic, flags...)
 	if bounding == Hull {
-		// No ceil needed: the analytical shader reaches zero at the boundary, so
-		// every pixel center with non-zero output is inside it.
-		memo := r.prepareCircleHull(cx, cy, radius, colorMode, false)
+		// No padding needed: the analytical shader reaches zero at the boundary,
+		// so every pixel center with non-zero output is inside it.
+		memo := r.prepareCircleHull(cx, cy, radius, colorMode)
 		r.setSrcOffsets(cx, cy)
 		r.setFlatCustomVAs01(radius, 0)
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderCircle.Load(), &r.opts)
@@ -75,6 +75,7 @@ func (r *Renderer) FillCircleSoft(target *ebiten.Image, cx, cy, radius float32, 
 
 	var inRadius, outRadius float32
 	var shader *ebiten.Shader
+	gain := float32(1.0)
 	if softEdge < 0 {
 		// NOTE: inRadius can be negative here; this is intended for proper
 		// animation, and the shader must be able to handle it
@@ -85,11 +86,17 @@ func (r *Renderer) FillCircleSoft(target *ebiten.Image, cx, cy, radius float32, 
 		inRadius = radius
 		outRadius = radius + softEdge
 		shader = shaderCircleSoftBlur.Load()
+		gain = softCircleGain(radius, softEdge)
 	}
+
+	// the soft shaders don't reach zero where they end, so the drawn area
+	// gets an extra pixel of padding
+	outRadius += 1
 
 	bounding, colorMode := r.readOptInFlagPair(Hull, ColorIntrinsic, flags...)
 	if bounding == Hull {
-		memo := r.prepareCircleHull(cx, cy, outRadius, colorMode, true)
+		memo := r.prepareCircleHull(cx, cy, outRadius, colorMode)
+		r.ScaleAlphaBy(gain)
 		r.setSrcOffsets(cx, cy)
 		r.setFlatCustomVAs01(inRadius, abs(softEdge))
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
@@ -100,20 +107,34 @@ func (r *Renderer) FillCircleSoft(target *ebiten.Image, cx, cy, radius float32, 
 		if colorMode == ColorIntrinsic {
 			r.Warnings.report(WarnIncompatibleFlag, colorMode)
 		}
+		memo := r.memorizeColors()
+		r.ScaleAlphaBy(gain)
 		r.setDstRectCoords(cx-outRadius, cy-outRadius, cx+outRadius, cy+outRadius)
 		r.setSrcOffsets(cx, cy)
 		r.setFlatCustomVAs01(inRadius, abs(softEdge))
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
+		r.restoreColors(memo)
 	}
+}
+
+// softCircleGain returns a dampening factor for the center of soft circles.
+// The soft blur shader overshoots brightness at small radiuses, so scaling
+// the colors with a gain makes them fade out as the radius shrinks to zero.
+func softCircleGain(radius, softEdge float32) float32 {
+	sigma := float64(softEdge) / 3
+	ratio := float64(radius) / sigma
+	exactCenter := -math.Expm1(-ratio * ratio / 2)
+	shaderCenter := 0.5 * (1 + math.Erf(ratio/math.Sqrt2))
+	return float32(exactCenter / shaderCenter)
 }
 
 // prepareCircleHull is a helper function for FillCircle and FillCircleSoft
 // that sets up vertices and indices for a circle of the given radius, and
 // returns the memorized colors to be restored after operation
-func (r *Renderer) prepareCircleHull(cx, cy float32, radius float32, colorMode Flag, expandHull bool) [4][4]float32 {
+func (r *Renderer) prepareCircleHull(cx, cy float32, radius float32, colorMode Flag) [4][4]float32 {
 	memo := r.memorizeColors()
 	r.vertices = r.vertices[:0]
-	r.vertices = appendCircOctagonVertices(r.vertices, cx, cy, radius, expandHull)
+	r.vertices = appendCircOctagonVertices(r.vertices, cx, cy, radius)
 	r.indices = r.indices[:0]
 	r.indices = appendCircIndices(r.indices, 8)
 
@@ -177,15 +198,14 @@ func (r *Renderer) StrokeCircleSoft(target *ebiten.Image, cx, cy, radius, thickn
 
 	// the soft shaders don't reach zero where they end, so the drawn area
 	// gets an extra pixel of padding
-	r.opts.Uniforms["BlurRadius"] = abs(softEdge)
-	r.strokeCircle(target, shader, cx, cy, radius, thickness, max(softEdge, 0), 1.0, flags...)
-	clear(r.opts.Uniforms)
+	r.strokeCircle(target, shader, cx, cy, radius, thickness, softEdge, 1.0, flags...)
 }
 
 // strokeCircle draws the ring for [Renderer.StrokeCircle]() and
-// [Renderer.StrokeCircleSoft](), extended by margin on both sides. Padding
-// extends only the drawn area, not the color bounds.
-func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx, cy, radius, thickness, margin, padding float32, flags ...Flag) {
+// [Renderer.StrokeCircleSoft](), with softEdge 0 for StrokeCircle. A positive
+// soft edge extends the ring by that much on both sides. Padding extends only
+// the drawn area, not the color bounds.
+func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx, cy, radius, thickness, softEdge, padding float32, flags ...Flag) {
 	if thickness == 0 {
 		return // nothing to draw
 	}
@@ -197,7 +217,19 @@ func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx,
 		radius, thickness = 0.0, radius*2.0
 	}
 
+	// the blurred ring is the outer disc minus the hole, each with its own
+	// gain like in FillCircleSoft. The colors carry the outer gain, so the
+	// shader only needs the hole's gain relative to it
+	gain, holeGainRatio := float32(1.0), float32(0.0)
+	if softEdge > 0 {
+		gain = softCircleGain(radius+thickness/2, softEdge)
+		if inRadius := radius - thickness/2; inRadius > 0 && gain > 0 {
+			holeGainRatio = softCircleGain(inRadius, softEdge) / gain
+		}
+	}
+
 	bounding, colorMode := r.readOptInFlagPair(AABB, ColorIntrinsic, flags...)
+	margin := max(softEdge, 0)
 	colorRadius := radius + thickness/2.0 + margin
 	minX, minY := cx-colorRadius, cy-colorRadius
 	maxX, maxY := cx+colorRadius, cy+colorRadius
@@ -208,10 +240,13 @@ func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx,
 		if colorMode == ColorIntrinsic {
 			r.Warnings.report(WarnIncompatibleFlag, colorMode)
 		}
+		memo := r.memorizeColors()
+		r.ScaleAlphaBy(gain)
 		r.setDstRectCoords(cx-outRadius, cy-outRadius, cx+outRadius, cy+outRadius)
 		r.setSrcOffsets(cx, cy)
-		r.setFlatCustomVAs01(radius, thickness)
+		r.setFlatCustomVAs(radius, thickness, abs(softEdge), holeGainRatio)
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
+		r.restoreColors(memo)
 	} else { // assume Hull
 		memo := r.memorizeColors()
 		r.vertices = r.vertices[:0]
@@ -219,7 +254,7 @@ func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx,
 
 		singleColor := r.singleClr || r.opts.Blend == ebiten.BlendClear
 		if radius-thickness/2-margin <= 0 { // collapse into filled circle
-			r.vertices = appendCircOctagonVertices(r.vertices, cx, cy, outRadius, false)
+			r.vertices = appendCircOctagonVertices(r.vertices, cx, cy, outRadius)
 			r.indices = appendCircIndices(r.indices, 8)
 			if singleColor {
 				r.applySingleColor(memo[0])
@@ -245,8 +280,9 @@ func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx,
 			}
 		}
 
+		r.ScaleAlphaBy(gain)
 		r.setSrcOffsets(cx, cy)
-		r.setFlatCustomVAs01(radius, thickness)
+		r.setFlatCustomVAs(radius, thickness, abs(softEdge), holeGainRatio)
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 		r.vertices = r.vertices[:4]
 		r.restoreIndices()
@@ -574,8 +610,7 @@ func (r *Renderer) FillEllipse(target *ebiten.Image, cx, cy, horzRadius, vertRad
 	if r.skipEllipseRadii(horzRadius, vertRadius) {
 		return
 	}
-	r.drawEllipse(target, shaderEllipse.Load(), cx, cy, horzRadius, vertRadius, 0, rads)
-	clear(r.opts.Uniforms)
+	r.drawEllipse(target, shaderEllipse.Load(), cx, cy, horzRadius, vertRadius, 0, rads, 0, 0)
 }
 
 // FillEllipseSoft draws a filled ellipse like [Renderer.FillEllipse](), but
@@ -587,14 +622,45 @@ func (r *Renderer) FillEllipseSoft(target *ebiten.Image, cx, cy, horzRadius, ver
 		return
 	}
 	shader := shaderEllipseSoftBlur.Load()
+	gain := float32(1.0)
 	if softEdge < 0 {
 		shader = shaderEllipseSoftIn.Load()
+	} else {
+		gain = softEllipseGain(horzRadius, vertRadius, softEdge)
 	}
 	// the soft shaders don't reach zero where they end, so the drawn area
 	// gets an extra pixel of padding
-	r.opts.Uniforms["BlurRadius"] = abs(softEdge)
-	r.drawEllipse(target, shader, cx, cy, horzRadius, vertRadius, max(softEdge, 0)+1, rads)
-	clear(r.opts.Uniforms)
+	memo := r.memorizeColors()
+	r.ScaleAlphaBy(gain)
+	r.drawEllipse(target, shader, cx, cy, horzRadius, vertRadius, max(softEdge, 0)+1, rads, abs(softEdge), 0)
+	r.restoreColors(memo)
+}
+
+// softEllipseGain is like [softCircleGain], for ellipses. The gaussian is the
+// same in every direction, so the exact blur at the center is the average,
+// over the directions, of the blur of the ellipse's radius in each one. A
+// single factor is enough because it only matters for ellipses smaller than
+// their blur, where the shader and a real blur both draw a similar blob that
+// mostly differs in height. Separate gains for the sides and the tips were
+// also tried, but they made more ellipses worse than better.
+func softEllipseGain(horzRadius, vertRadius, softEdge float32) float32 {
+	sigma := float64(softEdge) / 3
+	minRadius := float64(min(horzRadius, vertRadius))
+	if minRadius >= 4*sigma {
+		return 1 // within 0.1/255 of the gain
+	}
+
+	// 8 directions over a quarter keep the average within 3/255
+	const Directions = 8
+	horz2, vert2 := float64(horzRadius*horzRadius), float64(vertRadius*vertRadius)
+	exactCenter := 0.0
+	for i := range Directions {
+		sin, cos := math.Sincos((float64(i) + 0.5) / Directions * math.Pi / 2)
+		radius2 := horz2 * vert2 / (vert2*cos*cos + horz2*sin*sin)
+		exactCenter += -math.Expm1(-radius2/(2*sigma*sigma)) / Directions
+	}
+	shaderCenter := 0.5 * (1 + math.Erf(minRadius/sigma/math.Sqrt2))
+	return float32(exactCenter / shaderCenter)
 }
 
 // StrokeEllipse draws an ellipse outline. If thickness > 0, the outline extends
@@ -602,7 +668,6 @@ func (r *Renderer) FillEllipseSoft(target *ebiten.Image, cx, cy, horzRadius, ver
 // goes from [-thickness, 0].
 func (r *Renderer) StrokeEllipse(target *ebiten.Image, cx, cy, horzRadius, vertRadius, thickness float32, rads float64) {
 	r.strokeEllipse(target, shaderEllipseStroke.Load(), cx, cy, horzRadius, vertRadius, thickness, 0, rads)
-	clear(r.opts.Uniforms)
 }
 
 // StrokeEllipseSoft draws an ellipse outline like [Renderer.StrokeEllipse](),
@@ -615,10 +680,28 @@ func (r *Renderer) StrokeEllipseSoft(target *ebiten.Image, cx, cy, horzRadius, v
 		shader = shaderEllipseStrokeSoftIn.Load()
 	}
 
+	// the blurred ring is the outer shape minus the hole, each with its own
+	// gain like in FillEllipseSoft, measured as ellipses with the radii moved
+	// to each edge. The colors carry the outer gain, so the shader only needs
+	// the hole's gain relative to it
+	gain := float32(1.0)
+	if softEdge > 0 {
+		inEdge, outEdge := ellipseStrokeEdges(thickness)
+		gain = softEllipseGain(horzRadius+outEdge, vertRadius+outEdge, softEdge)
+		holeGainRatio := float32(0.0)
+		if min(horzRadius, vertRadius)+inEdge > 0 && gain > 0 {
+			holeGainRatio = softEllipseGain(horzRadius+inEdge, vertRadius+inEdge, softEdge) / gain
+		}
+		r.opts.Uniforms["HoleGainRatio"] = holeGainRatio
+	}
+
 	// the soft shaders don't reach zero where they end, so the drawn area
 	// gets an extra pixel of padding
+	memo := r.memorizeColors()
+	r.ScaleAlphaBy(gain)
 	r.opts.Uniforms["BlurRadius"] = abs(softEdge)
 	r.strokeEllipse(target, shader, cx, cy, horzRadius, vertRadius, thickness, max(softEdge, 0)+1, rads)
+	r.restoreColors(memo)
 	clear(r.opts.Uniforms)
 }
 
@@ -628,13 +711,17 @@ func (r *Renderer) strokeEllipse(target *ebiten.Image, shader *ebiten.Shader, cx
 	if thickness == 0 || r.skipEllipseRadii(horzRadius, vertRadius) {
 		return
 	}
-	inEdge, outEdge := -thickness/2, thickness/2
+	inEdge, outEdge := ellipseStrokeEdges(thickness)
+	r.drawEllipse(target, shader, cx, cy, horzRadius, vertRadius, outEdge+margin, rads, inEdge, outEdge)
+}
+
+// ellipseStrokeEdges returns the distances from the ellipse edge to the inner
+// and outer edges of a stroke, as documented on [Renderer.StrokeEllipse]().
+func ellipseStrokeEdges(thickness float32) (inEdge, outEdge float32) {
 	if thickness < 0 {
-		inEdge, outEdge = thickness, 0
+		return thickness, 0
 	}
-	r.opts.Uniforms["InEdge"] = inEdge
-	r.opts.Uniforms["OutEdge"] = outEdge
-	r.drawEllipse(target, shader, cx, cy, horzRadius, vertRadius, outEdge+margin, rads)
+	return -thickness / 2, thickness / 2
 }
 
 // skipEllipseRadii returns true if an ellipse with these radii can't be drawn.
@@ -649,8 +736,11 @@ func (r *Renderer) skipEllipseRadii(horzRadius, vertRadius float32) bool {
 	return horzRadius <= 0 || vertRadius <= 0
 }
 
-// internal rendering helper for Fill and Stroke Ellipse methods
-func (r *Renderer) drawEllipse(target *ebiten.Image, shader *ebiten.Shader, cx, cy, horzRadius, vertRadius, margin float32, rads float64) {
+// internal rendering helper for Fill and Stroke Ellipse methods. customZ and
+// customW go in the custom VAs after the radii.
+func (r *Renderer) drawEllipse(target *ebiten.Image, shader *ebiten.Shader, cx, cy, horzRadius, vertRadius, margin float32, rads float64, customZ, customW float32) {
+	// TODO: ColorIntrinsic could be supported later, both with rotated bounds
+	// and with hulls, but it's not a priority
 	if rads == 0 {
 		r.setDstRectCoords(cx-horzRadius-margin, cy-vertRadius-margin, cx+horzRadius+margin, cy+vertRadius+margin)
 		r.setSrcOffsets(cx, cy)
@@ -664,6 +754,6 @@ func (r *Renderer) drawEllipse(target *ebiten.Image, shader *ebiten.Shader, cx, 
 		r.setDstRectCoords(cx-halfWidth, cy-halfHeight, cx+halfWidth, cy+halfHeight)
 		r.setSrcOffsetsRotated(cx, cy, rads)
 	}
-	r.setFlatCustomVAs01(horzRadius, vertRadius)
+	r.setFlatCustomVAs(horzRadius, vertRadius, customZ, customW)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 }

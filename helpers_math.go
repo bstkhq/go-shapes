@@ -310,21 +310,16 @@ const apothemToCircumradius = 1.082392200292393968799446410732778840122144126756
 const cos45 = 0.70710678118654752440084436210484903928483593768847403658833986                 // https://oeis.org/A010503
 
 // appendCircOctagonVertices appends 9 vertices that can contain a circle of
-// the given radius, with padding accounted for. The vertex order is: central
-// vertex, then all outer vertices clockwise starting at the top. This is a
-// 45º rotated octagon, which aligns triangles for coloring in a compatible
-// manner with a top-left/bottom-right quad.
+// the given radius. The vertex order is: central vertex, then all outer
+// vertices clockwise starting at the top. This is a 45º rotated octagon, which
+// aligns triangles for coloring in a compatible manner with a
+// top-left/bottom-right quad.
 //
 // the indices can be obtained with appendCircIndices(indices, 8)
-func appendCircOctagonVertices(vertices []ebiten.Vertex, cx, cy float32, radius float32, expandHull bool) []ebiten.Vertex {
+func appendCircOctagonVertices(vertices []ebiten.Vertex, cx, cy float32, radius float32) []ebiten.Vertex {
 	// unrolled calculations, this is a fairly common case
-	circumradius := radius * apothemToCircumradius
-	axialDist := circumradius
-	diagDist := circumradius * cos45
-	if expandHull {
-		axialDist = ceilF32(axialDist)
-		diagDist = ceilF32(diagDist)
-	}
+	axialDist := radius * apothemToCircumradius
+	diagDist := axialDist * cos45
 	vertices = append(vertices, ebiten.Vertex{DstX: cx, DstY: cy})                       // center
 	vertices = append(vertices, ebiten.Vertex{DstX: cx, DstY: cy - axialDist})           // top
 	vertices = append(vertices, ebiten.Vertex{DstX: cx + diagDist, DstY: cy - diagDist}) // top-right

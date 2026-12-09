@@ -791,6 +791,9 @@ func (r *Renderer) FillHexagon(target *ebiten.Image, cx, cy, radius, roundness, 
 		return
 	}
 
+	// TODO: ColorIntrinsic could be supported later, here and in
+	// FillHexagonApothem, both with rotated bounds and with hulls, but it's
+	// not a priority
 	r.setDstRectCoords(cx-radius, cy-radius, cx+radius, cy+radius)
 	apothem := (radius - roundness) * Sqrt3Div2
 	r.setSrcOffsetsRotated(cx, cy, float64(rads))

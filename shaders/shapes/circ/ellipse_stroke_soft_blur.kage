@@ -1,29 +1,19 @@
 //kage:unit pixels
 package main
 
-var FastApprox bool // see ellipse.kage
-var InEdge float  // see ellipse_stroke.kage
-var OutEdge float // see ellipse_stroke.kage
+var FastApprox bool    // see ellipse.kage
 var BlurRadius float
+var HoleGainRatio float // the hole's gain relative to the outer shape
 
 func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
-	radius := customVAs.xy // horz and vert radius
+	radius := customVAs.xy                      // horz and vert radius
+	inEdge, outEdge := customVAs.z, customVAs.w // see ellipse_stroke.kage
 
 	// like circle_stroke_soft_blur.kage, the ring is the outer shape minus the
 	// hole, each blurred on its own
 	dist := distanceToEllipse(fromCenter, radius)
-	alpha := erfApproxSDF(dist-OutEdge, BlurRadius) - blurredHole(fromCenter, radius, dist)
+	alpha := erfApproxSDF(dist-outEdge, BlurRadius) - HoleGainRatio*erfApproxSDF(dist-inEdge, BlurRadius)
 	return color * clamp(alpha, 0, 1)
-}
-
-// Like in circle_stroke_soft_blur.kage, the hole also covers its far side on
-// the line through the center. The far side is estimated by treating the hole
-// as an ellipse with the radii shrunk by the stroke.
-func blurredHole(p, radius vec2, dist float) float {
-	holeRadius := max(radius+InEdge, vec2(1e-4))
-	q := max(abs(p), vec2(1e-4))
-	holeWidth := 2.0 * length(q) / length(q/holeRadius)
-	return erfApproxSDF(dist-InEdge, BlurRadius) - erfApproxSDF(dist-InEdge+holeWidth, BlurRadius)
 }
 
 // see ellipse.kage for details

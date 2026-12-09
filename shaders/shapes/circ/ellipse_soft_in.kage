@@ -2,13 +2,13 @@
 package main
 
 var FastApprox bool // see ellipse.kage
-var BlurRadius float // can be zero or positive (inwards softening)
 
 func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
-	radius := customVAs.xy // horz and vert radius
+	radius := customVAs.xy    // horz and vert radius
+	blurRadius := customVAs.z // can be zero or positive (inwards softening)
 
-	dist := max(distanceToEllipse(fromCenter, radius)+BlurRadius, 0)
-	sigma := BlurRadius / 3.0
+	dist := max(distanceToEllipse(fromCenter, radius)+blurRadius, 0)
+	sigma := blurRadius / 3.0
 	sigma2 := max(2.0*sigma*sigma, 0.001) // max required to avoid /0
 	alpha := clamp(exp(-(dist*dist)/sigma2), 0, 1)
 	return color * alpha

@@ -1,26 +1,18 @@
 //kage:unit pixels
 package main
 
-var BlurRadius float
-
 func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
 	radius := customVAs.x
 	thickness := customVAs.y
+	blurRadius := customVAs.z
+	holeGainRatio := customVAs.w // the hole's gain relative to the outer disc
 
-	// the ring is the outer circle minus the hole, each blurred on its own,
-	// so thin rings fade out like with a real blur
+	// the ring is the outer disc minus the hole, each blurred on its own
 	dist := length(fromCenter)
 	outRadius := radius + thickness/2.0
-	inRadius := max(radius-thickness/2.0, 0)
-	alpha := erfApproxSDF(dist-outRadius, BlurRadius) - blurredHole(dist, inRadius)
+	inRadius := radius - thickness/2.0
+	alpha := erfApproxSDF(dist-outRadius, blurRadius) - holeGainRatio*erfApproxSDF(dist-inRadius, blurRadius)
 	return color * clamp(alpha, 0, 1)
-}
-
-// The blur is measured along the line through the center, where the hole
-// also covers its mirror image on the other side. This makes the hole fade
-// out as it shrinks to zero.
-func blurredHole(dist, radius float) float {
-	return erfApproxSDF(dist-radius, BlurRadius) - erfApproxSDF(dist+radius, BlurRadius)
 }
 
 // see rect_soft_blur.kage for details
