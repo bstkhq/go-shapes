@@ -254,6 +254,35 @@ func TestStrokeArcFullTurnMatchesCircle(t *testing.T) {
 	report.Check(t)
 }
 
+// With a single color, StrokeArc with Hull must draw the same pixels as with
+// its default box, so the hull can't cut any part of the arc. The arcs include
+// caps that meet past a full turn, strokes that reach or cross the center, and
+// ends on the hull's fixed angles. The source positions come from different
+// vertices, so they round slightly differently, which the gamma can turn into
+// 2 levels near zero alpha.
+func TestStrokeArcHullMatchesBox(t *testing.T) {
+	arcs := []struct{ radius, startRads, endRads, thickness float64 }{
+		{40, 0.2, 1.1, 10}, {40, 0.2, 5.9, 10}, {40, 0.3, 0.1, 10}, {40, 1, 1.2, 30},
+		{40, 0.4, 3.5, -40}, {40, 0.4, 3.5, -41}, {20, 5, 1, 40}, {20, 5, 1, 50},
+		{10, 2, 2.5, 19}, {0.5, 0, 1, 3}, {50, 0, math.Pi / 2, 4}, {50, RadsBottom, RadsLeft, -12},
+		{30, 0, 2 * math.Pi, 8},
+	}
+	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 2}}
+	pixcheck.Run(t, func() {
+		r := NewRenderer()
+		r.SetColor(color.RGBA{255, 255, 255, 255})
+		for _, arc := range arcs {
+			box := ebiten.NewImage(140, 140)
+			r.StrokeArc(box, 70.3, 69.6, arc.radius, arc.startRads, arc.endRads, arc.thickness)
+			hull := ebiten.NewImage(140, 140)
+			r.StrokeArc(hull, 70.3, 69.6, arc.radius, arc.startRads, arc.endRads, arc.thickness, Hull)
+			label := fmt.Sprintf("radius %v, rads %v to %v, thickness %v", arc.radius, arc.startRads, arc.endRads, arc.thickness)
+			report.CompareRGBA(label, pixcheck.Read(hull), pixcheck.Read(box))
+		}
+	})
+	report.Check(t)
+}
+
 // FillCircleSoft and FillEllipseSoft must look like a real gaussian blur of
 // the hard shape, also for shapes that shrink to nothing. The soft blur treats
 // the edge as straight, which leaves an error of up to ~16/255 on shapes about

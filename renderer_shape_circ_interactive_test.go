@@ -249,6 +249,7 @@ func TestStrokeArc(t *testing.T) {
 	var animatedThickness bool
 	var startRads, endRads = 0.2, RadsBottomRight
 	var radius, thickness float32 = 96.0, 16.0
+	var flags flagList
 
 	updater := func(ctx TestAppCtx) {
 		radius = updateParam(ctx, ebiten.KeyR, radius, 0, 256.0, 16.0)
@@ -256,6 +257,7 @@ func TestStrokeArc(t *testing.T) {
 		animatedThickness = updateToggle(ctx, ebiten.KeyK, animatedThickness)
 		startRads = updateParam(ctx, ebiten.KeyS, startRads, 0, 2*math.Pi, math.Pi/6.0)
 		endRads = updateParam(ctx, ebiten.KeyE, endRads, 0, 2*math.Pi, math.Pi/6.0)
+		flags.UpdateFlag(Hull, ebiten.KeyH)
 	}
 	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
 		canvas.Fill(backTestColor)
@@ -263,8 +265,9 @@ func TestStrokeArc(t *testing.T) {
 			"Radius: %.02f [R]\n"+
 				"Thickness: %.02f [T], anim: %t [K]\n"+
 				"Rads: %.02f [S] to %.02f [E]\n"+
+				"Hull: %t [H]\n"+
 				"Reference sector: hold [Q]",
-			radius, thickness, animatedThickness, startRads, endRads,
+			radius, thickness, animatedThickness, startRads, endRads, flags.Has(Hull),
 		)
 		ctx.Renderer.SetColorF32A(tcWhite)
 		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
@@ -280,7 +283,7 @@ func TestStrokeArc(t *testing.T) {
 		cw, ch := rectSizeF32(canvas.Bounds())
 		cx, cy := cw/2, ch/2
 		tcsVivid4.Apply(ctx.Renderer)
-		ctx.Renderer.StrokeArc(canvas, float64(cx), float64(cy), float64(radius), startRads, endRads, float64(thickness+st))
+		ctx.Renderer.StrokeArc(canvas, float64(cx), float64(cy), float64(radius), startRads, endRads, float64(thickness+st), flags...)
 		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
 
 		// the sector up to the radius, to see where the stroke sits

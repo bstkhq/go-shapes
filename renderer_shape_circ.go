@@ -316,7 +316,9 @@ func cleanStrokeRadiusThickness(radius, thickness float32) (float32, float32) {
 //
 // For stroking full circles and rings, consider [Renderer.StrokeCircle]()
 // instead.
-func (r *Renderer) StrokeArc(target *ebiten.Image, cx, cy, radius, startRads, endRads, thickness float64) {
+//
+// Supported flags: [Hull].
+func (r *Renderer) StrokeArc(target *ebiten.Image, cx, cy, radius, startRads, endRads, thickness float64, flags ...Flag) {
 	if thickness == 0 {
 		return
 	}
@@ -356,12 +358,44 @@ func (r *Renderer) StrokeArc(target *ebiten.Image, cx, cy, radius, startRads, en
 	minX, minY = minX-hthick32-1.0, minY-hthick32-1.0
 	maxX, maxY = maxX+hthick32+1.0, maxY+hthick32+1.0
 
+	// geometry and colors
+	var memo [4][4]float32
+	bounding := r.readOptInFlag(Hull, flags...)
+	if bounding == Hull {
+		memo = r.memorizeColors()
+		// the round caps reach asin(thickness/(2*radius)) past each end. if
+		// they contain the center, the hull is the full turn
+		start, span := startRads, 2*math.Pi
+		if thickness/2 < radius {
+			capRads := math.Asin(thickness / (2 * radius))
+			start, span = startRads-capRads, min(delta+2*capRads, 2*math.Pi)
+		}
+		r.vertices = appendArcVertices(r.vertices[:0], max(radius-thickness/2, 0), radius+thickness/2, start, span, 8, 0)
+		for i := range r.vertices {
+			r.vertices[i].DstX += cx32
+			r.vertices[i].DstY += cy32
+		}
+		r.indices = appendStripIndices(r.indices[:0], len(r.vertices)/2)
+		if r.singleClr || r.opts.Blend == ebiten.BlendClear {
+			r.applySingleColor(memo[0])
+		} else {
+			r.applyTriQuadColors(minX, minY, maxX, maxY, memo)
+		}
+	} else {
+		r.setDstRectCoords(minX, minY, maxX, maxY)
+	}
+
 	// shader
-	r.setDstRectCoords(minX, minY, maxX, maxY)
 	r.setSrcOffsetsRotated(cx32, cy32, -uradsAddCW(startRads, delta*0.5))
 	s, c := math.Sincos(delta / 2.0)
 	r.setFlatCustomVAs(float32(c), float32(s), radius32, thick32)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderArc.Load(), &r.opts)
+
+	if bounding == Hull {
+		r.vertices = r.vertices[:4]
+		r.restoreIndices()
+		r.restoreColors(memo)
+	}
 }
 
 func (r *Renderer) fillCircularSector(target *ebiten.Image, cx, cy float32, radius, startRads, endRads, rounding float64) {
