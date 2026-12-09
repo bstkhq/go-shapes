@@ -148,7 +148,7 @@ type CircShaderOptions struct {
 	Radius float32
 
 	// Thickness defines the width of the circular outline:
-	//  - If thickness > 0, outline expands [-thickness/2, thickness/2]
+	//  - If thickness > 0, outline extends [-thickness/2, thickness/2]
 	//    around the radius.
 	//  - If thickness < 0, the outline goes from [-thickness, 0].
 	Thickness float32

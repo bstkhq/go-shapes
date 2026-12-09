@@ -1,0 +1,57 @@
+//kage:unit pixels
+package main
+
+var Radians float
+var FastApprox bool // see ellipse.kage
+// InEdge and OutEdge are the distances from the ellipse edge to the inner and
+// outer edges of the ring, negative inside the ellipse. Unlike in
+// circle_stroke.kage, the radius can't be moved to center the ring, because
+// changing the radii of an ellipse changes its shape, not only its size.
+var InEdge float
+var OutEdge float
+
+func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+	center := customVAs.xy
+	radius := customVAs.zw // horz and vert radius
+
+	p := (targetCoords.xy - imageDstOrigin()) - center
+	if Radians != 0 {
+		p = rotatePoint(p, Radians)
+	}
+	const AAMargin = 1.333
+	dist := distanceToEllipse(p, radius)
+	ringDist := max(dist-OutEdge, InEdge-dist)
+	alpha := 1.0 - smoothstep(-AAMargin, 0, ringDist)
+	alpha = pow(alpha, 1.0/2.2)
+	return color * alpha
+}
+
+func rotatePoint(p vec2, rads float) vec2 {
+	rc, rs := cos(rads), sin(rads)
+	return vec2(p.x*rc-p.y*rs, p.x*rs+p.y*rc)
+}
+
+// see ellipse.kage for details
+func distanceToEllipse(p vec2, radius vec2) float {
+	if FastApprox {
+		k1 := length(p / radius)
+		k2 := length(p / (radius * radius))
+		return k1 * (k1 - 1.0) / k2
+	}
+
+	k := p / radius
+	distSign := sign(dot(k, k) - 1.0)
+	p = abs(p)
+	p = max(p, vec2(1e-8))
+	curvScale := vec2(1.0, -1.0) * (radius.x*radius.x - radius.y*radius.y) / (radius * radius * radius * radius)
+	guess := radius * vec2(0.70710678)
+	for i := 0; i < 3; i++ {
+		curvCenter := curvScale * guess * guess * guess
+		curvRadius := length(guess - curvCenter)
+		toP := p - curvCenter
+		circleNearest := curvCenter + toP*curvRadius/length(toP)
+		circleNearest = max(circleNearest, 0)
+		guess = circleNearest / length(circleNearest/radius)
+	}
+	return length(p-guess) * distSign
+}

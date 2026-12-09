@@ -158,6 +158,26 @@ var shaderCircularSectorInner = shaderRef{src: shaderCircularSectorInnerSrc}
 var shaderEllipseSrc []byte
 var shaderEllipse = shaderRef{src: shaderEllipseSrc}
 
+//go:embed shaders/shapes/circ/ellipse_soft_in.kage
+var shaderEllipseSoftInSrc []byte
+var shaderEllipseSoftIn = shaderRef{src: shaderEllipseSoftInSrc}
+
+//go:embed shaders/shapes/circ/ellipse_soft_blur.kage
+var shaderEllipseSoftBlurSrc []byte
+var shaderEllipseSoftBlur = shaderRef{src: shaderEllipseSoftBlurSrc}
+
+//go:embed shaders/shapes/circ/ellipse_stroke.kage
+var shaderEllipseStrokeSrc []byte
+var shaderEllipseStroke = shaderRef{src: shaderEllipseStrokeSrc}
+
+//go:embed shaders/shapes/circ/ellipse_stroke_soft_in.kage
+var shaderEllipseStrokeSoftInSrc []byte
+var shaderEllipseStrokeSoftIn = shaderRef{src: shaderEllipseStrokeSoftInSrc}
+
+//go:embed shaders/shapes/circ/ellipse_stroke_soft_blur.kage
+var shaderEllipseStrokeSoftBlurSrc []byte
+var shaderEllipseStrokeSoftBlur = shaderRef{src: shaderEllipseStrokeSoftBlurSrc}
+
 //go:embed shaders/mask/alpha_mask_radial.kage
 var shaderAlphaMaskRadialSrc []byte
 var shaderAlphaMaskRadial = shaderRef{src: shaderAlphaMaskRadialSrc}

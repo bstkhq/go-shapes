@@ -95,10 +95,10 @@ func (r *Renderer) FillRect4R(target *ebiten.Image, ox, oy, w, h float32, corner
 // This is ideal for rect shadows in UIs and avoiding the more expensive
 // raster-based blurs.
 //
-// Rounding can be zero, positive for outwards rounding, or negative for
-// inwards rounding. When positive, the soft radius will extend [-softEdge,
-// +softEdge] around the boundary, closely approximating a gaussian blur. When
-// negative, the softening will extend inwards [-softEdge, 0].
+// Rounding can be zero, positive for outwards rounding, or negative for inwards
+// rounding. When positive, the soft radius extends [-softEdge, +softEdge]
+// around the boundary, closely approximating a gaussian blur. When negative,
+// the softening extends inwards [-softEdge, 0].
 func (r *Renderer) FillRectSoft(target *ebiten.Image, ox, oy, w, h, rounding, softEdge float32) {
 	ox, oy, w, h = normalizeRect(ox, oy, w, h)
 
@@ -164,9 +164,9 @@ func (r *Renderer) StrokeLine(target *ebiten.Image, origin, end PointF32, thickn
 // StrokeLineSoft draws a line like [Renderer.StrokeLine]() but with a soft
 // edge.
 //
-// When positive, the soft radius will extend [-softEdge, +softEdge] around
-// the boundary, approximating a gaussian blur. When negative, the softening
-// will extend inwards [-softEdge, 0].
+// When positive, the soft radius extends [-softEdge, +softEdge] around the
+// boundary, approximating a gaussian blur. When negative, the softening extends
+// inwards [-softEdge, 0].
 //
 // Supported flags: [AABB], [ColorAABB].
 func (r *Renderer) StrokeLineSoft(target *ebiten.Image, origin, end PointF32, thickness float32, softEdge float32, flags ...Flag) {
@@ -592,7 +592,7 @@ func (r *Renderer) FillTriangle(target *ebiten.Image, points [3]PointF32, roundi
 }
 
 // StrokeTriangle draws an unfilled triangle. If thickness > 0, the outline
-// expands [-thickness/2, +thickness/2] around the given points. If thickness
+// extends [-thickness/2, +thickness/2] around the given points. If thickness
 // < 0, the outline goes from [-thickness, 0].
 //
 // Supported flags: [AABB], [ColorAABB].
@@ -989,10 +989,10 @@ func (r *Renderer) fillSelfIntersectingQuad(target *ebiten.Image, quad [4]PointF
 
 // FillQuadSoft draws a quad like [Renderer.FillQuad]() but with a soft edge.
 //
-// Rounding can be zero, positive for outwards rounding, or negative for
-// inwards rounding. When positive, the soft radius will extend [-softEdge,
-// +softEdge] around the boundary, approximating a gaussian blur. When
-// negative, the softening will extend inwards [-softEdge, 0].
+// Rounding can be zero, positive for outwards rounding, or negative for inwards
+// rounding. When positive, the soft radius extends [-softEdge, +softEdge]
+// around the boundary, approximating a gaussian blur. When negative, the
+// softening extends inwards [-softEdge, 0].
 //
 // Limitations: self-intersecting quads are not supported, and geometric
 // fidelity is lower than the FillRectSoft approximation, as general quads

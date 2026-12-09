@@ -58,9 +58,9 @@ func (r *Renderer) FillCircle(target *ebiten.Image, cx, cy, radius float32, flag
 }
 
 // FillCircleSoft draws a filled circle like [Renderer.FillCircle](), but with
-// a soft edge. When positive, the soft radius will extend [-softEdge,
-// +softEdge] around the boundary, approximating a gaussian blur. When
-// negative, the softening will extend inwards [-softEdge, 0].
+// a soft edge. When positive, the soft radius extends [-softEdge, +softEdge]
+// around the boundary, approximating a gaussian blur. When negative, the
+// softening extends inwards [-softEdge, 0].
 //
 // Supported flags: [Hull], [ColorIntrinsic]. Flags have the same behavior as
 // with [Renderer.FillCircle]().
@@ -144,8 +144,8 @@ func (r *Renderer) prepareCircleHull(cx, cy float32, radius float32, colorMode F
 }
 
 // StrokeCircle draws a circle outline or ring. If thickness > 0, the outline
-// expands [-thickness/2, thickness/2] around the radius. If thickness < 0,
-// the outline goes from [-thickness, 0].
+// extends [-thickness/2, thickness/2] around the radius. If thickness < 0, the
+// outline goes from [-thickness, 0].
 //
 // For arcs, see [Renderer.StrokeArc]().
 //
@@ -564,31 +564,103 @@ func (r *Renderer) innerRoundingFillAnnularSector(target *ebiten.Image, cx, cy, 
 // Notice: ellipses don't have a perfect SDF, so approximations can be very
 // slightly bigger or smaller than the requested radiuses.
 func (r *Renderer) FillEllipse(target *ebiten.Image, cx, cy, horzRadius, vertRadius float32, rads float64) {
+	if r.skipEllipseRadii(horzRadius, vertRadius) {
+		return
+	}
+	r.drawEllipse(target, shaderEllipse.Load(), cx, cy, horzRadius, vertRadius, 0, rads)
+	clear(r.opts.Uniforms)
+}
+
+// FillEllipseSoft draws a filled ellipse like [Renderer.FillEllipse](), but
+// with a soft edge. When positive, the soft radius extends [-softEdge,
+// +softEdge] around the boundary, approximating a gaussian blur. When negative,
+// the softening extends inwards [-softEdge, 0].
+func (r *Renderer) FillEllipseSoft(target *ebiten.Image, cx, cy, horzRadius, vertRadius, softEdge float32, rads float64) {
+	if r.skipEllipseRadii(horzRadius, vertRadius) {
+		return
+	}
+	shader := shaderEllipseSoftBlur.Load()
+	if softEdge < 0 {
+		shader = shaderEllipseSoftIn.Load()
+	}
+	// the soft shaders don't reach zero where they end, so the drawn area
+	// gets an extra pixel of padding
+	r.opts.Uniforms["BlurRadius"] = abs(softEdge)
+	r.drawEllipse(target, shader, cx, cy, horzRadius, vertRadius, max(softEdge, 0)+1, rads)
+	clear(r.opts.Uniforms)
+}
+
+// StrokeEllipse draws an ellipse outline. If thickness > 0, the outline extends
+// [-thickness/2, thickness/2] around the edge. If thickness < 0, the outline
+// goes from [-thickness, 0].
+func (r *Renderer) StrokeEllipse(target *ebiten.Image, cx, cy, horzRadius, vertRadius, thickness float32, rads float64) {
+	r.strokeEllipse(target, shaderEllipseStroke.Load(), cx, cy, horzRadius, vertRadius, thickness, 0, rads)
+	clear(r.opts.Uniforms)
+}
+
+// StrokeEllipseSoft draws an ellipse outline like [Renderer.StrokeEllipse](),
+// but with a soft edge. When positive, the soft radius extends [-softEdge,
+// +softEdge] around the boundary, approximating a gaussian blur. When negative,
+// the softening extends inwards [-softEdge, 0].
+func (r *Renderer) StrokeEllipseSoft(target *ebiten.Image, cx, cy, horzRadius, vertRadius, thickness, softEdge float32, rads float64) {
+	shader := shaderEllipseStrokeSoftBlur.Load()
+	if softEdge < 0 {
+		shader = shaderEllipseStrokeSoftIn.Load()
+	}
+
+	// the soft shaders don't reach zero where they end, so the drawn area
+	// gets an extra pixel of padding
+	r.opts.Uniforms["BlurRadius"] = abs(softEdge)
+	r.strokeEllipse(target, shader, cx, cy, horzRadius, vertRadius, thickness, max(softEdge, 0)+1, rads)
+	clear(r.opts.Uniforms)
+}
+
+// strokeEllipse draws the outline for [Renderer.StrokeEllipse]() and
+// [Renderer.StrokeEllipseSoft](), with the draw area extended by margin.
+func (r *Renderer) strokeEllipse(target *ebiten.Image, shader *ebiten.Shader, cx, cy, horzRadius, vertRadius, thickness, margin float32, rads float64) {
+	if thickness == 0 || r.skipEllipseRadii(horzRadius, vertRadius) {
+		return
+	}
+	inEdge, outEdge := -thickness/2, thickness/2
+	if thickness < 0 {
+		inEdge, outEdge = thickness, 0
+	}
+	if inEdge <= -min(horzRadius, vertRadius) {
+		inEdge = -1e6 // the stroke covers the center, so it has no hole
+	}
+	r.opts.Uniforms["InEdge"] = inEdge
+	r.opts.Uniforms["OutEdge"] = outEdge
+	r.drawEllipse(target, shader, cx, cy, horzRadius, vertRadius, outEdge+margin, rads)
+}
+
+// skipEllipseRadii returns true if an ellipse with these radii can't be drawn.
+// If a radius is negative, it also issues a warning.
+func (r *Renderer) skipEllipseRadii(horzRadius, vertRadius float32) bool {
 	if horzRadius < 0 {
 		r.Warnings.report(WarnNegativeValueOpSkipped, horzRadius)
-		horzRadius = 0
 	}
 	if vertRadius < 0 {
 		r.Warnings.report(WarnNegativeValueOpSkipped, vertRadius)
-		vertRadius = 0
 	}
-	if horzRadius == 0 || vertRadius == 0 {
-		return
-	}
+	return horzRadius <= 0 || vertRadius <= 0
+}
 
+// internal rendering helper for Fill and Stroke Ellipse methods
+func (r *Renderer) drawEllipse(target *ebiten.Image, shader *ebiten.Shader, cx, cy, horzRadius, vertRadius, margin float32, rads float64) {
 	if rads == 0 {
-		r.setDstRectCoords(cx-horzRadius, cy-vertRadius, cx+horzRadius, cy+vertRadius)
+		r.setDstRectCoords(cx-horzRadius-margin, cy-vertRadius-margin, cx+horzRadius+margin, cy+vertRadius+margin)
 		r.opts.Uniforms["Radians"] = 0
 	} else {
+		// growing the rotated bounds by margin on each side covers everything up
+		// to margin outside the edge
 		hRadiusF64, vRadiusF64 := float64(horzRadius), float64(vertRadius)
 		rs, rc := math.Sincos(rads)
-		halfWidth := float32(math.Hypot(hRadiusF64*rc, vRadiusF64*rs))
-		halfHeight := float32(math.Hypot(hRadiusF64*rs, vRadiusF64*rc))
+		halfWidth := float32(math.Hypot(hRadiusF64*rc, vRadiusF64*rs)) + margin
+		halfHeight := float32(math.Hypot(hRadiusF64*rs, vRadiusF64*rc)) + margin
 		r.setDstRectCoords(cx-halfWidth, cy-halfHeight, cx+halfWidth, cy+halfHeight)
 		r.opts.Uniforms["Radians"] = rads
 	}
 	tox, toy := rectOriginF32(target.Bounds())
 	r.setFlatCustomVAs(cx-tox, cy-toy, horzRadius, vertRadius)
-	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderEllipse.Load(), &r.opts)
-	clear(r.opts.Uniforms)
+	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 }

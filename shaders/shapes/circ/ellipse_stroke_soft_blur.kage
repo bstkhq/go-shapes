@@ -1,0 +1,75 @@
+//kage:unit pixels
+package main
+
+var Radians float
+var FastApprox bool // see ellipse.kage
+var InEdge float  // see ellipse_stroke.kage
+var OutEdge float // see ellipse_stroke.kage
+var BlurRadius float
+
+func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+	center := customVAs.xy
+	radius := customVAs.zw // horz and vert radius
+
+	p := (targetCoords.xy - imageDstOrigin()) - center
+	if Radians != 0 {
+		p = rotatePoint(p, Radians)
+	}
+	// like circle_stroke_soft_blur.kage, the ring is the outer shape minus the
+	// hole, each blurred on its own
+	dist := distanceToEllipse(p, radius)
+	alpha := erfApproxSDF(dist-OutEdge, BlurRadius) - blurredHole(p, radius, dist)
+	return color * clamp(alpha, 0, 1)
+}
+
+// Like in circle_stroke_soft_blur.kage, the hole also covers its far side on
+// the line through the center. The far side is estimated by treating the hole
+// as an ellipse with the radii shrunk by the stroke.
+func blurredHole(p, radius vec2, dist float) float {
+	holeRadius := max(radius+InEdge, vec2(1e-4))
+	q := max(abs(p), vec2(1e-4))
+	holeWidth := 2.0 * length(q) / length(q/holeRadius)
+	return erfApproxSDF(dist-InEdge, BlurRadius) - erfApproxSDF(dist-InEdge+holeWidth, BlurRadius)
+}
+
+func rotatePoint(p vec2, rads float) vec2 {
+	rc, rs := cos(rads), sin(rads)
+	return vec2(p.x*rc-p.y*rs, p.x*rs+p.y*rc)
+}
+
+// see ellipse.kage for details
+func distanceToEllipse(p vec2, radius vec2) float {
+	if FastApprox {
+		k1 := length(p / radius)
+		k2 := length(p / (radius * radius))
+		return k1 * (k1 - 1.0) / k2
+	}
+
+	k := p / radius
+	distSign := sign(dot(k, k) - 1.0)
+	p = abs(p)
+	p = max(p, vec2(1e-8))
+	curvScale := vec2(1.0, -1.0) * (radius.x*radius.x - radius.y*radius.y) / (radius * radius * radius * radius)
+	guess := radius * vec2(0.70710678)
+	for i := 0; i < 3; i++ {
+		curvCenter := curvScale * guess * guess * guess
+		curvRadius := length(guess - curvCenter)
+		toP := p - curvCenter
+		circleNearest := curvCenter + toP*curvRadius/length(toP)
+		circleNearest = max(circleNearest, 0)
+		guess = circleNearest / length(circleNearest/radius)
+	}
+	return length(p-guess) * distSign
+}
+
+// see rect_soft_blur.kage for details
+func erfApproxSDF(sdf, radius float) float {
+	sigma := max(radius/3.0, 0.001)
+
+	const Sqrt2 = 1.41421356237
+	x := -sdf / (sigma * Sqrt2)
+	a := abs(x)
+	t := 1.0 / (1.0 + 0.3275911*a)
+	y := 1.0 - (((((1.061405429*t-1.453152027)*t)+1.421413741)*t-0.284496736)*t+0.254829592)*t*exp(-a*a)
+	return clamp(0.5*(1.0+(sign(x)*y)), 0, 1)
+}

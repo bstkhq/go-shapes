@@ -2,6 +2,7 @@
 package main
 
 var Radians float
+var FastApprox bool // cheaper, only accurate near the edge of mild ellipses
 
 func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
 	center := customVAs.xy
@@ -22,8 +23,52 @@ func rotatePoint(p vec2, rads float) vec2 {
 	return vec2(p.x*rc-p.y*rs, p.x*rs+p.y*rc)
 }
 
+// distanceToEllipse returns the signed distance from p to the edge of an
+// ellipse centered at the origin.
 func distanceToEllipse(p vec2, radius vec2) float {
-	k1 := length(p / radius)
-	k2 := length(p / (radius * radius))
-	return k1 * (k1 - 1.0) / k2
+	if FastApprox {
+		k1 := length(p / radius)
+		k2 := length(p / (radius * radius))
+		return k1 * (k1 - 1.0) / k2
+	}
+
+	// find the closest point on the ellipse with an iterative search. 3 steps
+	// keep the error under 0.01px for most ellipses and under 0.1px for very
+	// thin ones, where 2 steps can be 1.5px off
+	//
+	// each step replaces the ellipse with a circle that follows its curve
+	// around the current guess, and takes the point of that circle closest to p
+	// as the next guess. the closest point on a circle is easy to find, and the
+	// closer the guess gets to the answer, the better the circle matches the
+	// ellipse there, so the error shrinks quickly
+
+	// negative inside the ellipse, positive outside
+	k := p / radius
+	distSign := sign(dot(k, k) - 1.0)
+
+	// the ellipse is symmetric, so the search only covers the first quarter
+	p = abs(p)
+	p = max(p, vec2(1e-8)) // prevent divisions by zero
+
+	// factor used to find the center of each step's circle
+	curvScale := vec2(1.0, -1.0) * (radius.x*radius.x - radius.y*radius.y) / (radius * radius * radius * radius)
+
+	// the first guess is the point of the ellipse at 45 degrees, the middle of
+	// the quarter
+	guess := radius * vec2(0.70710678)
+	for i := 0; i < 3; i++ {
+		// the circle that follows the curve of the ellipse at guess
+		curvCenter := curvScale * guess * guess * guess
+		curvRadius := length(guess - curvCenter)
+		// the point of that circle closest to p, from its center towards p
+		toP := p - curvCenter
+		circleNearest := curvCenter + toP*curvRadius/length(toP)
+		// circleNearest can cross an axis on thin ellipses, breaking the search
+		circleNearest = max(circleNearest, 0)
+		// the next guess: circleNearest scaled onto the ellipse.
+		// length(circleNearest/radius) is 1 for points on the ellipse, so
+		// dividing by it lands the point there
+		guess = circleNearest / length(circleNearest/radius)
+	}
+	return length(p-guess) * distSign
 }

@@ -303,6 +303,174 @@ func TestFillEllipse(t *testing.T) {
 	}
 }
 
+// go test -tags interactive -run ^TestFillEllipseSoft$ . -count 1
+func TestFillEllipseSoft(t *testing.T) {
+	var animatedRotation bool
+	var horzRadius, vertRadius, softEdge float32 = 120.0, 48.0, 16.0
+
+	updater := func(ctx TestAppCtx) {
+		horzRadius = updateParam(ctx, ebiten.KeyH, horzRadius, 1.0, 200.0, 2.0)
+		vertRadius = updateParam(ctx, ebiten.KeyV, vertRadius, 1.0, 200.0, 2.0)
+		softEdge = updateParam(ctx, ebiten.KeyE, softEdge, -32.0, 32.0, 2.0) // Blur2 limit
+		animatedRotation = updateToggle(ctx, ebiten.KeyA, animatedRotation)
+	}
+	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
+		canvas.Fill(backTestColor)
+		info := fmt.Sprintf(
+			"Radius: %.02f [H], %.02f [V]\n"+
+				"SoftEdge: %.02f [E]\n"+
+				"Anim Rotation: %t [A]\n"+
+				"Reference: hold [Q]",
+			horzRadius, vertRadius, softEdge, animatedRotation,
+		)
+		ctx.Renderer.SetColorF32A(tcWhite)
+		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
+
+		var rads float64
+		if animatedRotation {
+			rads = ctx.RadsAnim(0.25)
+		}
+		if ctx.SpacePressed {
+			ctx.Renderer.Options().Blend = ebiten.BlendCopy
+		}
+
+		cw, ch := rectSizeF32(canvas.Bounds())
+		tcsPastel4.Apply(ctx.Renderer)
+		if ebiten.IsKeyPressed(ebiten.KeyQ) {
+			size := int(ceilF32(max(horzRadius, vertRadius))) * 2
+			temp := ctx.Renderer.UnsafeTemp(1, size, size, true)
+			ctx.Renderer.FillEllipse(temp, float32(size/2), float32(size/2), horzRadius, vertRadius, rads)
+			origin := CTR.AdjustXY(temp, cw/2, ch/2)
+			ctx.Renderer.SetColorF32A(tcWhite)
+			if softEdge < 0 {
+				ctx.Renderer.DrawAt(canvas, temp, origin.X, origin.Y, 1.0)
+			} else {
+				ctx.Renderer.Blur2(canvas, temp, origin.X, origin.Y, softEdge, softEdge)
+			}
+		} else {
+			ctx.Renderer.FillEllipseSoft(canvas, cw/2, ch/2, horzRadius, vertRadius, softEdge, rads)
+		}
+		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
+	}
+
+	app := NewTestApp(updater, drawer)
+	if err := ebiten.RunGame(app); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// go test -tags interactive -run ^TestStrokeEllipse$ . -count 1
+func TestStrokeEllipse(t *testing.T) {
+	var animatedRotation, animatedThickness bool
+	var horzRadius, vertRadius, thickness float32 = 120.0, 48.0, 8.0
+
+	updater := func(ctx TestAppCtx) {
+		horzRadius = updateParam(ctx, ebiten.KeyH, horzRadius, 1.0, 200.0, 2.0)
+		vertRadius = updateParam(ctx, ebiten.KeyV, vertRadius, 1.0, 200.0, 2.0)
+		thickness = updateParam(ctx, ebiten.KeyT, thickness, -128.0, 128.0, 1.0)
+		animatedRotation = updateToggle(ctx, ebiten.KeyA, animatedRotation)
+		animatedThickness = updateToggle(ctx, ebiten.KeyK, animatedThickness)
+	}
+	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
+		canvas.Fill(backTestColor)
+		info := fmt.Sprintf(
+			"Radius: %.02f [H], %.02f [V]\n"+
+				"Thickness: %.02f [T], anim: %t [K]\n"+
+				"Anim Rotation: %t [A]",
+			horzRadius, vertRadius, thickness, animatedThickness, animatedRotation,
+		)
+		ctx.Renderer.SetColorF32A(tcWhite)
+		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
+
+		var rads float64
+		var st float32
+		if animatedRotation {
+			rads = ctx.RadsAnim(0.25)
+		}
+		if animatedThickness {
+			st = float32(-8.0 + ctx.DistAnim(16.0, 1.0))
+		}
+		if ctx.SpacePressed {
+			ctx.Renderer.Options().Blend = ebiten.BlendCopy
+		}
+
+		cw, ch := rectSizeF32(canvas.Bounds())
+		tcsVivid4.Apply(ctx.Renderer)
+		ctx.Renderer.StrokeEllipse(canvas, cw/2, ch/2, horzRadius, vertRadius, thickness+st, rads)
+		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
+	}
+
+	app := NewTestApp(updater, drawer)
+	if err := ebiten.RunGame(app); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// go test -tags interactive -run ^TestStrokeEllipseSoft$ . -count 1
+func TestStrokeEllipseSoft(t *testing.T) {
+	var animatedRotation, animatedThickness bool
+	var horzRadius, vertRadius, thickness, softEdge float32 = 120.0, 48.0, 16.0, 8.0
+
+	updater := func(ctx TestAppCtx) {
+		horzRadius = updateParam(ctx, ebiten.KeyH, horzRadius, 1.0, 200.0, 2.0)
+		vertRadius = updateParam(ctx, ebiten.KeyV, vertRadius, 1.0, 200.0, 2.0)
+		thickness = updateParam(ctx, ebiten.KeyT, thickness, -128.0, 128.0, 1.0)
+		softEdge = updateParam(ctx, ebiten.KeyE, softEdge, -32.0, 32.0, 2.0) // Blur2 limit
+		animatedRotation = updateToggle(ctx, ebiten.KeyA, animatedRotation)
+		animatedThickness = updateToggle(ctx, ebiten.KeyK, animatedThickness)
+	}
+	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
+		canvas.Fill(backTestColor)
+		info := fmt.Sprintf(
+			"Radius: %.02f [H], %.02f [V]\n"+
+				"Thickness: %.02f [T], anim: %t [K]\n"+
+				"SoftEdge: %.02f [E]\n"+
+				"Anim Rotation: %t [A]\n"+
+				"Reference: hold [Q]",
+			horzRadius, vertRadius, thickness, animatedThickness, softEdge, animatedRotation,
+		)
+		ctx.Renderer.SetColorF32A(tcWhite)
+		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
+
+		var rads float64
+		var st float32
+		if animatedRotation {
+			rads = ctx.RadsAnim(0.25)
+		}
+		if animatedThickness {
+			st = float32(-8.0 + ctx.DistAnim(16.0, 1.0))
+		}
+		if ctx.SpacePressed {
+			ctx.Renderer.Options().Blend = ebiten.BlendCopy
+		}
+
+		cw, ch := rectSizeF32(canvas.Bounds())
+		effectiveThickness := thickness + st
+		tcsPastel4.Apply(ctx.Renderer)
+		if ebiten.IsKeyPressed(ebiten.KeyQ) {
+			outRadius := max(horzRadius, vertRadius) + max(effectiveThickness, 0)/2
+			size := int(ceilF32(outRadius)) * 2
+			temp := ctx.Renderer.UnsafeTemp(1, size, size, true)
+			ctx.Renderer.StrokeEllipse(temp, float32(size/2), float32(size/2), horzRadius, vertRadius, effectiveThickness, rads)
+			origin := CTR.AdjustXY(temp, cw/2, ch/2)
+			ctx.Renderer.SetColorF32A(tcWhite)
+			if softEdge < 0 {
+				ctx.Renderer.DrawAt(canvas, temp, origin.X, origin.Y, 1.0)
+			} else {
+				ctx.Renderer.Blur2(canvas, temp, origin.X, origin.Y, softEdge, softEdge)
+			}
+		} else {
+			ctx.Renderer.StrokeEllipseSoft(canvas, cw/2, ch/2, horzRadius, vertRadius, effectiveThickness, softEdge, rads)
+		}
+		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
+	}
+
+	app := NewTestApp(updater, drawer)
+	if err := ebiten.RunGame(app); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // go test -tags interactive -run ^TestFillCircularSectorInner$ . -count 1
 func TestFillCircularSectorInner(t *testing.T) {
 	var animRounding, animSpin, debugBounds bool
