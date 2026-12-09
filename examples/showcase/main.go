@@ -34,8 +34,8 @@ var (
 
 	ColorHoverHalo   = [2][4]float32{{0.55, 0.3, 0.55, 0.55}, {0.45, 0.4, 0.45, 0.45}} // top, bottom
 	ColorHoverBorder = [2][4]float32{{0.5, 0.5, 0.5, 0.5}, {0.5, 0.45, 0.5, 0.5}}      // top, bottom
-	ColorOptionOff   = [4]float32{0.25, 0.15, 0.4, 1.0}
-	ColorOptionOn    = [4]float32{0.5, 0.0, 0.8, 1.0}
+	ColorMuted       = [4]float32{0.333, 0.333, 0.333, 0.333}                          // translucent white
+	ColorMutedText   = [4]float32{0.5, 0.5, 0.5, 0.5}                                  // translucent white
 )
 
 func main() {

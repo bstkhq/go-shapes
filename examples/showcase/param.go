@@ -15,7 +15,8 @@ import (
 // option sets. Slider values can also be animated.
 
 type Parameter struct {
-	Name string
+	Name     string
+	HideName bool
 
 	Value   float64 // not including animation, in [0...1]
 	Current float64 // including animation, in [0...1]
@@ -27,7 +28,13 @@ type Parameter struct {
 	MultiOpt  bool
 	oscIndex  int
 
-	optExclusions [8]uint8 // bitmask of options to turn off, per option
+	Momentary  bool // options act as buttons: clicks set Clicked instead of toggling
+	AlignRight bool // options end at the right edge of the area
+	Clicked    int  // momentary option clicked on the last update, or -1
+	hoveredOpt int  // option under the cursor on the last update, or -1
+
+	optExclusions   [8]uint8 // bitmask of options to turn off, per option
+	optRequirements [8]uint8 // bitmask of options that must be on, per option
 
 	Column int // 0 = full row, 1 = left half, 2 = right half (must follow column 1)
 	row    int // set by Panel.Reset
@@ -47,7 +54,7 @@ func NewOptions(name string, multi bool, opts ...string) Parameter {
 	if len(opts) > 8 {
 		panic("parameter '" + name + "' has more than 8 options")
 	}
-	return Parameter{Name: name, MultiOpt: multi, Options: opts, OptionsOn: make([]bool, len(opts))}
+	return Parameter{Name: name, MultiOpt: multi, Options: opts, OptionsOn: make([]bool, len(opts)), Clicked: -1, hoveredOpt: -1}
 }
 
 func NewSlider(name string) Parameter {
@@ -90,6 +97,16 @@ func (p Parameter) Exclusive(opts ...string) Parameter {
 	return p
 }
 
+// make opt turn the required options on, and turning any of them off also
+// turns opt off
+func (p Parameter) Requires(opt string, required ...string) Parameter {
+	index := slices.Index(p.Options, opt)
+	for _, req := range required {
+		p.optRequirements[index] |= 1 << slices.Index(p.Options, req)
+	}
+	return p
+}
+
 func (p Parameter) AtOptions(opts ...string) Parameter {
 	on := make(map[string]struct{})
 	for _, opt := range opts {
@@ -108,6 +125,7 @@ func (p *Parameter) IsOn(opt string) bool {
 
 func (p *Parameter) Update(foreground bool) {
 	p.Pointing = false
+	p.Clicked, p.hoveredOpt = -1, -1
 	if p.Anim > 0 {
 		p.Current = p.Value + math.Sin(Oscs[p.oscIndex])*p.Anim*0.5
 		p.Current = min(max(p.Current, 0.0), 1.0)
@@ -146,11 +164,17 @@ func (p *Parameter) updateOptions(cursor shapes.PointF32) {
 		}
 
 		p.Pointing = true
+		p.hoveredOpt = i
 		if click {
-			if p.MultiOpt {
+			if p.Momentary {
+				p.Clicked = i
+			} else if p.MultiOpt {
 				p.OptionsOn[i] = !p.OptionsOn[i]
 				if p.OptionsOn[i] {
 					p.clearExclusions(i)
+					p.setRequirements(i)
+				} else {
+					p.clearDependents(i)
 				}
 			} else if !p.OptionsOn[i] {
 				clear(p.OptionsOn)
@@ -165,6 +189,23 @@ func (p *Parameter) clearExclusions(index int) {
 	for mask != 0 {
 		p.OptionsOn[bits.TrailingZeros8(mask)] = false
 		mask &= mask - 1 // drop the lowest set bit
+	}
+}
+
+func (p *Parameter) setRequirements(index int) {
+	mask := p.optRequirements[index]
+	for mask != 0 {
+		p.OptionsOn[bits.TrailingZeros8(mask)] = true
+		mask &= mask - 1 // drop the lowest set bit
+	}
+}
+
+// clearDependents turns off the options that require the given one
+func (p *Parameter) clearDependents(index int) {
+	for i, required := range p.optRequirements {
+		if required&(1<<index) != 0 {
+			p.OptionsOn[i] = false
+		}
 	}
 }
 
@@ -243,7 +284,9 @@ func (p *Parameter) drawOptions(target *ebiten.Image, renderer *shapes.Renderer)
 	size := areaSize(p.area)
 	renderer.SetColorF32A(ColorText)
 	textOpts, tx, tcy := p.textOpts()
-	renderer.Text(target, p.Name, tx, tcy, textOpts)
+	if p.Name != "" && !p.HideName {
+		renderer.Text(target, p.Name, tx, tcy, textOpts)
+	}
 	p.refreshOptionsLayout(renderer, textOpts)
 
 	textOpts.Scale *= 0.9
@@ -252,19 +295,15 @@ func (p *Parameter) drawOptions(target *ebiten.Image, renderer *shapes.Renderer)
 	optOY := p.area[0].Y + yOffset
 	rounding := yOffset
 	for i, opt := range p.Options {
-		if p.OptionsOn[i] {
-			renderer.SetColorF32A(ColorOptionOn)
+		if p.OptionsOn[i] || (p.Momentary && i == p.hoveredOpt) {
+			renderer.SetColorF32A(ColorText)
 		} else {
-			renderer.SetColorF32A(ColorOptionOff)
+			renderer.SetColorF32A(ColorMuted)
 		}
 		optXW := p.ctrlTargets[i] // option (x, width)
 		renderer.FillRect(target, optXW[0]-optXW[1]/2.0, optOY, optXW[1], p.ctrlAreaSize.Y, -rounding)
 
-		if p.OptionsOn[i] {
-			renderer.SetColorF32A(ColorText)
-		} else {
-			renderer.SetColorF32A(ColorTextMuted)
-		}
+		renderer.SetColor(ColorPanel)
 		renderer.Text(target, opt, optXW[0], tcy, textOpts)
 	}
 }
@@ -274,35 +313,46 @@ func (p *Parameter) refreshOptionsLayout(renderer *shapes.Renderer, textOpts sha
 	size := areaSize(p.area)
 	rowWidth := p.rowWidth()
 
-	nameWidth, _ := renderer.TextSize(p.Name, textOpts)
-	p.ctrlAreaX = p.area[0].X + max(nameWidth+rowWidth*0.01, rowWidth*0.1)
+	nameWidth := float32(0)
+	if p.Name != "" && !p.HideName {
+		nameWidth, _ = renderer.TextSize(p.Name, textOpts)
+	}
+	p.ctrlAreaX = p.ctrlStart(nameWidth, rowWidth)
 	textOpts.Scale *= 0.9
 	x := p.ctrlAreaX
-	optHalfPad := size.Y * 0.3
+	optPad, optGap := size.Y*0.45, size.Y*0.3 // text padding on each side, space between options
 	p.ctrlTargets = p.ctrlTargets[:0]
 	for _, opt := range p.Options {
 		optWidth, _ := renderer.TextSize(opt, textOpts)
-		optWidth += optHalfPad * 2.0
+		optWidth += optPad * 2.0
 		p.ctrlTargets = append(p.ctrlTargets, [2]float32{x + optWidth/2.0, optWidth})
-		x += optWidth + optHalfPad
+		x += optWidth + optGap
 	}
 	rounding := size.Y * 0.1
-	p.ctrlAreaSize = shapes.PtF32((x-optHalfPad)-p.ctrlAreaX, size.Y-rounding*2.0)
+	p.ctrlAreaSize = shapes.PtF32((x-optGap)-p.ctrlAreaX, size.Y-rounding*2.0)
+	if p.AlignRight {
+		shift := p.area[1].X - (p.ctrlAreaX + p.ctrlAreaSize.X)
+		p.ctrlAreaX += shift
+		for i := range p.ctrlTargets {
+			p.ctrlTargets[i][0] += shift
+		}
+	}
 }
 
 func (p *Parameter) drawSlider(target *ebiten.Image, renderer *shapes.Renderer) {
 	renderer.SetColorF32A(ColorText)
 	textOpts, tx, tcy := p.textOpts()
-	renderer.Text(target, p.Name, tx, tcy, textOpts)
+	if p.Name != "" && !p.HideName {
+		renderer.Text(target, p.Name, tx, tcy, textOpts)
+	}
 	p.refreshSliderLayout(renderer, textOpts)
 
-	renderer.SetColorF32A(ColorTextMuted)
+	renderer.SetColorF32A(ColorMuted)
 	sliderThick := p.ctrlAreaSize.Y
 	renderer.StrokeLine(target, shapes.PtF32(p.ctrlAreaX, tcy), shapes.PtF32(p.ctrlAreaX+p.ctrlAreaSize.X, tcy), sliderThick)
 
 	if p.Anim > 0 {
-		renderer.SetColorF32A(ColorOptionOn)
-		renderer.ScaleAlphaBy(0.333)
+		renderer.SetColorF32A(ColorMuted) // stacks over the bar
 		animOX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(max(p.Value-p.Anim*0.5, 0))
 		animFX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(min(p.Value+p.Anim*0.5, 1))
 		renderer.StrokeLine(target, shapes.PtF32(animOX, tcy), shapes.PtF32(animFX, tcy), sliderThick)
@@ -311,7 +361,7 @@ func (p *Parameter) drawSlider(target *ebiten.Image, renderer *shapes.Renderer) 
 	if p.Zero > 0 { // draw sign change mark for visual reference
 		size := areaSize(p.area)
 		zeroX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(p.Zero)
-		renderer.SetColorF32A(ColorTextMuted)
+		renderer.SetColorF32A(ColorMuted)
 		renderer.StrokeLine(target, shapes.PtF32(zeroX, tcy-size.Y*0.3), shapes.PtF32(zeroX, tcy+size.Y*0.3), size.Y*0.1)
 
 		signOpts := textOpts
@@ -328,7 +378,7 @@ func (p *Parameter) drawSlider(target *ebiten.Image, renderer *shapes.Renderer) 
 	shaCurrOffY, shaCurrRadius, shaCurrSoftEdge := currRadius*0.2, currRadius*0.9, currRadius*0.9
 	renderer.FillCircleSoft(target, offX, tcy+shaCurrOffY, shaCurrRadius, shaCurrSoftEdge)
 	renderer.FillCircleSoft(target, p.ctrlTargets[0][0], tcy+shaValOffY, shaValRadius, shaValSoftEdge)
-	renderer.SetColorF32A(ColorOptionOn)
+	renderer.SetColorF32A(ColorText)
 	renderer.FillCircle(target, offX, tcy, currRadius)
 	renderer.FillCircle(target, p.ctrlTargets[0][0], tcy, valRadius)
 
@@ -342,14 +392,26 @@ func (p *Parameter) refreshSliderLayout(renderer *shapes.Renderer, textOpts shap
 	size := areaSize(p.area)
 	rowWidth := p.rowWidth()
 
-	nameWidth, _ := renderer.TextSize(p.Name, textOpts)
-	p.ctrlAreaX = p.area[0].X + max(nameWidth+rowWidth*0.01, rowWidth*0.1)
+	nameWidth := float32(0)
+	if p.Name != "" && !p.HideName {
+		nameWidth, _ = renderer.TextSize(p.Name, textOpts)
+	}
+	p.ctrlAreaX = p.ctrlStart(nameWidth, rowWidth)
 	ctrlAreaFX := p.area[1].X - rowWidth*0.01
 	p.ctrlAreaSize = shapes.PtF32(ctrlAreaFX-p.ctrlAreaX, size.Y*0.2)
 
 	p.ctrlTargets = p.ctrlTargets[:0]
 	valueX := p.ctrlAreaX + p.ctrlAreaSize.X*float32(p.Value)
 	p.ctrlTargets = append(p.ctrlTargets, [2]float32{valueX, size.Y * 0.333})
+}
+
+// ctrlStart returns where the controls start, after the name and its padding.
+// Unnamed params start right away.
+func (p *Parameter) ctrlStart(nameWidth, rowWidth float32) float32 {
+	if p.Name == "" || p.HideName {
+		return p.area[0].X
+	}
+	return p.area[0].X + max(nameWidth+rowWidth*0.01, rowWidth*0.1)
 }
 
 func (p *Parameter) rowWidth() float32 {
@@ -367,8 +429,42 @@ func (p *Parameter) textOpts() (opts shapes.TextOptions, left, yCenter float32) 
 }
 
 // ---- param helpers ----
-// Creation of common parameters.
+// Creation and reading of common parameters, and mapping of their values.
+
+// flag lists for paramOptionsFlags and applyFlags
+var (
+	aabbFlags      = []shapes.Flag{shapes.ColorAABB, shapes.AABB}
+	intrinsicFlags = []shapes.Flag{shapes.ColorIntrinsic, shapes.AABB}
+	hullFlags      = []shapes.Flag{shapes.Hull, shapes.ColorIntrinsic}
+)
+
+func paramOptionsFlags(flags []shapes.Flag, extraOpts ...string) Parameter {
+	opts := make([]string, 0, len(flags)+len(extraOpts))
+	for _, flag := range flags {
+		opts = append(opts, flag.String())
+	}
+	return NewOptions("Flags", true, append(opts, extraOpts...)...)
+}
+
+func applyFlags(ctx RenderContext, flags []shapes.Flag) []shapes.Flag {
+	flagsParam := ctx.GetParam("Flags")
+	var selected []shapes.Flag
+	for i, flag := range flags {
+		if flagsParam.OptionsOn[i] {
+			selected = append(selected, flag)
+		}
+	}
+	return selected
+}
 
 func paramOptionsHandles() Parameter {
 	return NewOptions("Handles", false, "Show", "Hide").AtOptions("Show")
+}
+
+func mapUnit(value, min, max float64) float64 {
+	return min + (max-min)*value
+}
+
+func mapUnitF32(value float64, min, max float32) float32 {
+	return float32(mapUnit(value, float64(min), float64(max)))
 }
