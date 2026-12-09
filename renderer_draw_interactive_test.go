@@ -144,25 +144,34 @@ func TestDrawCircShader(t *testing.T) {
 	var tolerance float32
 	var radius float32 = 200.0
 	var thickness float32 = 25.0
+	var endPadding float32
 
 	updater := func(ctx TestAppCtx) {
-		ebiten.SetWindowTitle(fmt.Sprintf(
-			"%s [[S]tartDegs: %.02f, [D]egrees: %.02f, [T]olerance: %.02f, T[H]ickness: %.02f, [R]adius: %.02f]",
-			ctx.Title(), startDegs, degs, tolerance, thickness, radius,
-		))
 		startDegs = updateParam(ctx, ebiten.KeyS, startDegs, 0, 360, 15)
 		degs = updateParam(ctx, ebiten.KeyD, degs, 0, 360, 15)
-		tolerance = updateParam(ctx, ebiten.KeyT, tolerance, 0, 10.0, 0.2)
+		tolerance = updateParam(ctx, ebiten.KeyT, tolerance, 0, 10.0, 0.25)
 		radius = updateParam(ctx, ebiten.KeyR, radius, 0.0, 600.0, 15.0)
 		thickness = updateParam(ctx, ebiten.KeyH, thickness, -40.0, 80.0, 5.0)
+		endPadding = updateParam(ctx, ebiten.KeyP, endPadding, 0, 40.0, 2.0)
 		if thickness < 0.1 && thickness > 0 {
 			thickness = 0.0 // floating point error correction
 		}
 	}
 	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
 		canvas.Fill(color.Black)
-		w, h := rectSizeF32(canvas.Bounds())
+		info := fmt.Sprintf(
+			"Radius: %.02f [R]\n"+
+				"Thickness: %.02f [H]\n"+
+				"Start: %.02fº [S], length: %.02fº [D]\n"+
+				"Tolerance: %.02f [T] (0 uses the default)\n"+
+				"EndPadding: %.02f [P]\n"+
+				"Hide the region: hold [Space]",
+			radius, thickness, startDegs, degs, tolerance, endPadding,
+		)
+		ctx.Renderer.SetColorF32A(tcWhite)
+		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
 
+		w, h := rectSizeF32(canvas.Bounds())
 		ctx.Renderer.SetColorF32A(ScaleAlphaF32A(tcWhite, 0.5))
 		ctx.Renderer.StrokeCircle(canvas, w/2, h/2, radius, thickness)
 
@@ -175,6 +184,7 @@ func TestDrawCircShader(t *testing.T) {
 			opts.EndAngle = uradsAddCW(opts.StartAngle, degs*math.Pi/180)
 		}
 		opts.Tolerance = tolerance
+		opts.EndPadding = endPadding
 		if !ctx.SpacePressed {
 			ctx.Renderer.DrawCircShader(canvas, w/2, h/2, opts, shaderDefault.Load())
 		}

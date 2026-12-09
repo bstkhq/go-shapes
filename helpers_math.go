@@ -507,88 +507,74 @@ func uradsAddCW[Float ~float64 | ~float32](start, delta Float) Float {
 	return total
 }
 
-// Vertices are appended in (in, out) pairs.
-// precondition: tolerance >= 0.1
-func appendArcVertices(vertices []ebiten.Vertex, radius, thickness, startRads, rads float64, tolerance float64) []ebiten.Vertex {
-	if tolerance < 0.095 {
-		panic("tolerance < 0.1")
+// appendArcVertices appends the vertices of a strip of quads that contains
+// the ring sector between inRadius and outRadius, from startRads clockwise by
+// rads, centered at (0, 0). The vertices come in (inner, outer) pairs, to be
+// indexed with appendStripIndices.
+//
+// Between the two ends, the pairs sit on fixed angles: with 8 sides, one
+// every 45º, at 0º, 45º, 90º and so on. Only the end pairs follow the arc's
+// angles, so moving the ends doesn't shift the others. More sides fit the arc
+// more closely: see arcSidesForTolerance.
+//
+// endPad extends both ends outwards along the tangent, in pixels. When rads
+// is 2*pi, the strip closes into a full ring that starts at angle 0, without
+// padding.
+//
+// precondition: sides >= 3, 0 <= inRadius <= outRadius, rads in (0, 2*pi]
+func appendArcVertices(vertices []ebiten.Vertex, inRadius, outRadius, startRads, rads float64, sides int, endPad float64) []ebiten.Vertex {
+	step := 2 * math.Pi / float64(sides)
+	outRadius /= math.Cos(step / 2)
+	fullTurn := rads >= 2*math.Pi-1e-6
+	if fullTurn {
+		startRads, rads, endPad = 0, 2*math.Pi, 0
 	}
 
-	var sidePad float64
-	var fullCircle bool
-	if rads >= 2*math.Pi-0.000001 {
-		rads = 2 * math.Pi
-		startRads = 0.0
-		fullCircle = true
-	} else if tolerance >= 1.0 {
-		sidePad = 1.0
-	}
-
-	// handle negative thickness and radius collapse
-	if thickness < 0 {
-		thickness = -thickness
-		radius -= thickness * 0.5
-	}
-
-	radiusIn := max(radius-thickness*0.5, 0)
-	radiusOut := radius + thickness*0.5 + tolerance
-
-	// - compute maximum chord length -
-	// maximum chord length is determined by maxOvershoot, which must be <= sagitta
-	// (s, the distance between the midpoints of an arc and its chord of length c).
-	// this is given by the formula c = 2*sqrt(2*R*s - s²), which can be derived from
-	// the triangle with hypotenuse = R, side = R - s, base = c/2. apply pythagoras
-	// and you get (R - s)² + (c/2)² = R²
-	maxChordLen := 2 * math.Sqrt(2*radiusOut*tolerance-tolerance*tolerance)
-
-	// compute max angle from max chord length and turn into number of segments
-	maxAngle := 2 * math.Asin(maxChordLen/(2*radiusOut)) // chord/angle formula c = 2*R*sin(θ/2)
-	if maxAngle <= 0 {
-		panic(maxAngle)
-	}
-	numSegments := math.Ceil(rads / maxAngle)
-	step := rads / float64(numSegments)
-
-	// tighten radiusOut using the final angle
-	actualS := radiusOut * (1 - math.Cos(step*0.5))
-	radiusOut = radius + thickness*0.5 + actualS
-
-	// sidePad = 0.0
-	iters := int(numSegments)
-	if !fullCircle {
-		iters += 1
-	}
-	for i := range iters {
-		sin, cos := math.Sincos(uradsAddCW(startRads, step*float64(i)))
+	appendPair := func(rads, pad float64) {
+		sin, cos := math.Sincos(rads)
+		padX, padY := -pad*sin, pad*cos // clockwise tangent
 		vertices = append(vertices,
-			ebiten.Vertex{
-				DstX: float32(radiusIn * cos),
-				DstY: float32(radiusIn * sin),
-			},
-			ebiten.Vertex{
-				DstX: float32(radiusOut * cos),
-				DstY: float32(radiusOut * sin),
-			},
+			ebiten.Vertex{DstX: float32(inRadius*cos + padX), DstY: float32(inRadius*sin + padY)},
+			ebiten.Vertex{DstX: float32(outRadius*cos + padX), DstY: float32(outRadius*sin + padY)},
 		)
-		if sidePad > 0 && (i == 0 || i == iters-1) {
-			pad := float32(sidePad)
-			if i == 0 {
-				pad = -pad
-			}
-			shiftX, shiftY := pad*float32(sin), -pad*float32(cos)
-
-			pairStart := len(vertices) - 2
-			vertices[pairStart].DstX += shiftX
-			vertices[pairStart].DstY += shiftY
-			vertices[pairStart+1].DstX += shiftX
-			vertices[pairStart+1].DstY += shiftY
-		}
 	}
-	if fullCircle { // perfect wrap
-		vertices = append(vertices, vertices[0], vertices[1])
+	// the padding gets its own quad at each end, so that the end pairs stay on
+	// the circles and the inner chords stay inside the inner edge
+	first := len(vertices)
+	if endPad > 0 {
+		appendPair(startRads, -endPad)
 	}
-
+	appendPair(startRads, 0)
+	for k := math.Floor(startRads/step) + 1; k*step < startRads+rads; k++ {
+		appendPair(k*step, 0)
+	}
+	if fullTurn {
+		vertices = append(vertices, vertices[first], vertices[first+1]) // exact wrap
+		return vertices
+	}
+	appendPair(startRads+rads, 0)
+	if endPad > 0 {
+		appendPair(startRads+rads, endPad)
+	}
 	return vertices
+}
+
+// arcSidesForTolerance is a helper for appendArcVertices to bound the maximum
+// distance from an arc's radius to the strip's outer vertices. It returns the
+// sides needed to keep that distance within tolerance (and at least 3).
+func arcSidesForTolerance(radius, tolerance float64) int {
+	maxStep := 2 * math.Acos(radius/(radius+tolerance))
+	return max(int(math.Ceil(2*math.Pi/maxStep)), 3)
+}
+
+// appendStripIndices appends the indices for a strip of quads, assuming that
+// vertices are in pairs, like the ones from appendArcVertices.
+func appendStripIndices(indices []uint32, numPairs int) []uint32 {
+	for q := range uint32(numPairs - 1) {
+		v := q * 2
+		indices = append(indices, v+0, v+1, v+2, v+2, v+1, v+3)
+	}
+	return indices
 }
 
 func segmentIntersect(segA, segB segmentF32) (PointF32, bool) {

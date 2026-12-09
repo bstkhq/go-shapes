@@ -2,7 +2,6 @@ package shapes
 
 import (
 	"math"
-	"slices"
 
 	"github.com/hajimehoshi/ebiten/v2"
 )
@@ -165,6 +164,13 @@ type CircShaderOptions struct {
 	// If zero, a default coarse tolerance of 7.5 is used.
 	// The minimum non-zero value is 0.1.
 	Tolerance float32
+
+	// EndPadding extends the region by the given length before StartAngle
+	// and after EndAngle, along the tangent at each end. It must be
+	// non-negative.
+	//
+	// The padding can overlap other parts of the region.
+	EndPadding float32
 }
 
 // CircShaderOpts creates a full circle [CircShaderOptions] with the given
@@ -205,6 +211,10 @@ func (r *Renderer) DrawCircShader(target *ebiten.Image, cx, cy float32, opts Cir
 		r.Warnings.report(WarnLowToleranceRaised, opts.Tolerance)
 		opts.Tolerance = 0.1
 	}
+	if opts.EndPadding < 0 {
+		r.Warnings.report(WarnNegativeValueZeroed, opts.EndPadding)
+		opts.EndPadding = 0
+	}
 	if opts.StartAngle == opts.EndAngle {
 		return
 	}
@@ -213,7 +223,13 @@ func (r *Renderer) DrawCircShader(target *ebiten.Image, cx, cy float32, opts Cir
 	memo := r.memorizeColors()
 	r.vertices = r.vertices[:0]
 	rads := uradsDeltaCW(opts.StartAngle, opts.EndAngle)
-	r.vertices = appendArcVertices(r.vertices, float64(opts.Radius), float64(opts.Thickness), float64(opts.StartAngle), float64(rads), float64(opts.Tolerance))
+	radius, thickness := float64(opts.Radius), float64(opts.Thickness)
+	inRadius, outRadius := radius-thickness/2, radius+thickness/2
+	if thickness < 0 {
+		inRadius, outRadius = radius+thickness, radius
+	}
+	sides := arcSidesForTolerance(outRadius, float64(opts.Tolerance))
+	r.vertices = appendArcVertices(r.vertices, max(inRadius, 0), outRadius, float64(opts.StartAngle), float64(rads), sides, float64(opts.EndPadding))
 
 	// appendArcVertices places the vertices around (0, 0), so their positions
 	// are already the offsets from the center that the shader receives
@@ -228,21 +244,7 @@ func (r *Renderer) DrawCircShader(target *ebiten.Image, cx, cy float32, opts Cir
 		setVertexColor(&r.vertices[i], memo[0])
 	}
 
-	r.indices = r.indices[:0]
-	numQuads := len(r.vertices)/2 - 1
-	numIndices := numQuads * 6
-	r.indices = slices.Grow(r.indices, numIndices)[:numIndices]
-	i := 0
-	for q := range uint32(numQuads) {
-		vertIndex := q << 1
-		r.indices[i+0] = vertIndex + 0
-		r.indices[i+1] = vertIndex + 1
-		r.indices[i+2] = vertIndex + 2
-		r.indices[i+3] = vertIndex + 2
-		r.indices[i+4] = vertIndex + 1
-		r.indices[i+5] = vertIndex + 3
-		i += 6
-	}
+	r.indices = appendStripIndices(r.indices[:0], len(r.vertices)/2)
 
 	// draw and restore state
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
