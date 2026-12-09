@@ -3,6 +3,7 @@ package shapes
 import (
 	"image"
 	"image/color"
+	"math"
 	"slices"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -347,6 +348,27 @@ func (r *Renderer) setDstRectCoords(minX, minY, maxX, maxY float32) {
 
 func (r *Renderer) setSrcRectCoords(minX, minY, maxX, maxY float32) {
 	setVertSrcCoords(r.vertices, minX, minY, maxX, maxY)
+}
+
+// setSrcOffsets sets SrcX/SrcY of all the vertices to their position relative
+// to (ox, oy). This is extremely useful to pass the pixel position relative to
+// a shape's origin for shape shaders that don't require source images.
+func (r *Renderer) setSrcOffsets(ox, oy float32) {
+	for i := range r.vertices {
+		r.vertices[i].SrcX = r.vertices[i].DstX - ox
+		r.vertices[i].SrcY = r.vertices[i].DstY - oy
+	}
+}
+
+// setSrcOffsetsRotated is like [Renderer.setSrcOffsets], but also rotates the
+// offsets by rads, so shaders get positions in the shape's own orientation.
+func (r *Renderer) setSrcOffsetsRotated(ox, oy float32, rads float64) {
+	sin, cos := math.Sincos(rads)
+	for i := range r.vertices {
+		x, y := float64(r.vertices[i].DstX-ox), float64(r.vertices[i].DstY-oy)
+		r.vertices[i].SrcX = float32(x*cos - y*sin)
+		r.vertices[i].SrcY = float32(x*sin + y*cos)
+	}
 }
 
 func (r *Renderer) setFlatCustomVAs(cva0, cva1, cva2, cva3 float32) {

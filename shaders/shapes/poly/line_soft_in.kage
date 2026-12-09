@@ -1,14 +1,11 @@
 //kage:unit pixels
 package main
 
-var Thickness float
-var BlurRadius float
+func Fragment(_ vec4, fromStart vec2, color vec4, customVAs vec4) vec4 {
+	toEnd, thickness, blurRadius := customVAs.xy, customVAs.z, customVAs.w
+	dist := min(distanceToSegment(fromStart, vec2(0), toEnd)-thickness/2.0, 0)
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
-	a, b := customVAs.xy, customVAs.zw
-	dist := min(distanceToSegment(targetCoords.xy-imageDstOrigin(), a, b)-Thickness/2.0, 0)
-
-	sigma := abs(BlurRadius) / 3.0
+	sigma := blurRadius / 3.0
 	sigma2 := max(2.0*sigma*sigma, 0.001) // max required to avoid /0
 	alpha := 1.0 - clamp(exp(-(dist*dist)/sigma2), 0, 1)
 	return color * alpha

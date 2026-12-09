@@ -3,14 +3,13 @@ package main
 
 var BlurRadius float
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
-	center := customVAs.xy
-	radius := customVAs.z
-	thickness := customVAs.w
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
+	radius := customVAs.x
+	thickness := customVAs.y
 
 	// the ring is the outer circle minus the hole, each blurred on its own,
 	// so thin rings fade out like with a real blur
-	dist := distance(targetCoords.xy-imageDstOrigin(), center)
+	dist := length(fromCenter)
 	outRadius := radius + thickness/2.0
 	inRadius := max(radius-thickness/2.0, 0)
 	alpha := erfApproxSDF(dist-outRadius, BlurRadius) - blurredHole(dist, inRadius)

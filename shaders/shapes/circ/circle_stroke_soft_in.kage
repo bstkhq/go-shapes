@@ -3,13 +3,12 @@ package main
 
 var BlurRadius float // can be zero or positive (inwards softening)
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
-	center := customVAs.xy
-	radius := customVAs.z
-	thickness := customVAs.w
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
+	radius := customVAs.x
+	thickness := customVAs.y
 
 	// fades from the ring shrunk by the soft edge, like circle_soft_in.kage
-	ringDist := abs(distance(targetCoords.xy-imageDstOrigin(), center)-radius) - thickness/2.0
+	ringDist := abs(length(fromCenter)-radius) - thickness/2.0
 	dist := max(ringDist+BlurRadius, 0)
 	sigma := BlurRadius / 3.0
 	sigma2 := max(2.0*sigma*sigma, 0.001) // max required to avoid /0

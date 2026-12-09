@@ -180,7 +180,9 @@ func CircShaderOpts(radius, thickness float32) CircShaderOptions {
 
 // DrawCircShader draws a shader within a circular triangle strip. This is
 // particularly useful when the bounding rectangle of a circle is much bigger
-// than the actual area that we need to render.
+// than the actual area that we need to render. In the shader, the source
+// position is each pixel's offset from (cx, cy): (0, 0) at the center,
+// negative towards the left/top, positive otherwise.
 //
 // Due to the dynamically adjusted number of segments and rendering area, notice
 // that:
@@ -213,6 +215,13 @@ func (r *Renderer) DrawCircShader(target *ebiten.Image, cx, cy float32, opts Cir
 	rads := uradsDeltaCW(opts.StartAngle, opts.EndAngle)
 	r.vertices = appendArcVertices(r.vertices, float64(opts.Radius), float64(opts.Thickness), float64(opts.StartAngle), float64(rads), float64(opts.Tolerance))
 
+	// appendArcVertices places the vertices around (0, 0), so their positions
+	// are already the offsets from the center that the shader receives
+	for i := range r.vertices {
+		r.vertices[i].SrcX, r.vertices[i].SrcY = r.vertices[i].DstX, r.vertices[i].DstY
+	}
+
+	// move the vertices to the center and give them the first color
 	for i := range r.vertices {
 		r.vertices[i].DstX += cx
 		r.vertices[i].DstY += cy

@@ -58,8 +58,7 @@ func (r *Renderer) FillRect(target *ebiten.Image, ox, oy, w, h, rounding float32
 		}
 	}
 
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
+	r.setFlatCustomVAs01(w, h)
 	r.opts.Uniforms["Rounding"] = rounding
 	margins := MarginsHV(hmargin, vmargin)
 	// No ceil needed: the analytical shader reaches zero at the boundary, so
@@ -84,8 +83,7 @@ func (r *Renderer) FillRect4R(target *ebiten.Image, ox, oy, w, h float32, corner
 	if !visible {
 		return
 	}
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
+	r.setFlatCustomVAs01(w, h)
 	r.opts.Uniforms["Roundings"] = [4]float32{inTL, inTR, inBR, inBL}
 	r.DrawRectShader(target, ox, oy, w, h, margins, RegionExact, shaderRect4R.Load())
 	clear(r.opts.Uniforms)
@@ -132,8 +130,7 @@ func (r *Renderer) FillRectSoft(target *ebiten.Image, ox, oy, w, h, rounding, so
 		return
 	}
 
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
+	r.setFlatCustomVAs01(w, h)
 	r.opts.Uniforms["InRounding"] = -rounding
 	r.opts.Uniforms["BlurRadius"] = softEdge
 	r.DrawRectShader(target, ox, oy, w, h, MarginsHV(hmargin, vmargin), regionMode, shader)
@@ -185,7 +182,6 @@ func (r *Renderer) StrokeLineSoft(target *ebiten.Image, origin, end PointF32, th
 		shader = shaderLineSoftBlur.Load()
 	}
 
-	r.opts.Uniforms["BlurRadius"] = abs(softEdge)
 	bounding, colorMode := r.readOptInFlagPair(AABB, ColorAABB, flags...)
 	if bounding == AABB {
 		r.strokeAABBLine(target, shader, origin, end, thickness, softEdge)
@@ -206,11 +202,9 @@ func (r *Renderer) strokeAABBLine(target *ebiten.Image, shader *ebiten.Shader, o
 		minY, maxY = floorF32(minY), ceilF32(maxY)
 	}
 	r.setDstRectCoords(minX, minY, maxX, maxY)
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(origin.X-tox, origin.Y-toy, end.X-tox, end.Y-toy)
-	r.opts.Uniforms["Thickness"] = float32(thickness)
+	r.setSrcOffsets(origin.X, origin.Y)
+	r.setFlatCustomVAs(end.X-origin.X, end.Y-origin.Y, thickness, abs(softEdge))
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
-	clear(r.opts.Uniforms)
 }
 
 func (r *Renderer) strokeHullLine(target *ebiten.Image, shader *ebiten.Shader, origin, end PointF32, thickness float32, softEdge float32, colorMode Flag) {
@@ -236,12 +230,10 @@ func (r *Renderer) strokeHullLine(target *ebiten.Image, shader *ebiten.Shader, o
 	}
 
 	// render
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(origin.X-tox, origin.Y-toy, end.X-tox, end.Y-toy)
-	r.opts.Uniforms["Thickness"] = float32(thickness)
+	r.setSrcOffsets(origin.X, origin.Y)
+	r.setFlatCustomVAs(end.X-origin.X, end.Y-origin.Y, thickness, abs(softEdge))
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 
-	clear(r.opts.Uniforms)
 	if hasMemo {
 		r.restoreColors(memo)
 	}
@@ -447,8 +439,6 @@ func (r *Renderer) strokeInnerRect4R(target *ebiten.Image, ox, oy, w, h, inThick
 // drawStrokeRect draws the outline for [Renderer.StrokeRect]() and
 // [Renderer.StrokeRect4R](), once the shader uniforms are set.
 func (r *Renderer) drawStrokeRect(target *ebiten.Image, shader *ebiten.Shader, ox, oy, w, h float32, margins Margins, hole RectF32, boundingMode, colorMode Flag) {
-	tox, toy := rectOriginF32(target.Bounds())
-
 	// Notes on bounding, measured on a desktop GPU (RTX 4060 Ti):
 	//  - The hull skips the empty center, but needs more vertices than AABB.
 	//    For small and medium rects, that extra cost outweighs the skipped
@@ -484,14 +474,15 @@ func (r *Renderer) drawStrokeRect(target *ebiten.Image, shader *ebiten.Shader, o
 			}
 		}
 
-		r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
+		r.setSrcOffsets(ox, oy)
+		r.setFlatCustomVAs01(w, h)
 		target.DrawTrianglesShader32(r.vertices[:], rectStrokeIndices[:], shader, &r.opts)
 		r.vertices = r.vertices[:4]
 	} else { // assume AABB
 		if colorMode == ColorIntrinsic {
 			r.Warnings.report(WarnIncompatibleFlag, colorMode)
 		}
-		r.setFlatCustomVAs(ox-tox, oy-toy, w, h)
+		r.setFlatCustomVAs01(w, h)
 		// No ceil needed: the analytical shader reaches zero at the boundary, so
 		// every pixel center with non-zero output is inside it.
 		r.DrawRectShader(target, ox, oy, w, h, margins, RegionExact, shader)
@@ -642,10 +633,9 @@ func (r *Renderer) drawTriangle(target *ebiten.Image, points [3]PointF32, thickn
 
 // precondition: rounding >= 0, vertices and indices are set
 func (r *Renderer) finishDrawTriangle(target *ebiten.Image, points [3]PointF32, rounding float32, thickness float32) {
-	tox, toy := rectOriginF32(target.Bounds())
-	r.opts.Uniforms["P0"] = [2]float32{points[0].X - tox, points[0].Y - toy}
-	r.opts.Uniforms["P1"] = [2]float32{points[1].X - tox, points[1].Y - toy}
-	r.opts.Uniforms["P2"] = [2]float32{points[2].X - tox, points[2].Y - toy}
+	r.setSrcOffsets(points[0].X, points[0].Y)
+	r.opts.Uniforms["P1"] = [2]float32{points[1].X - points[0].X, points[1].Y - points[0].Y}
+	r.opts.Uniforms["P2"] = [2]float32{points[2].X - points[0].X, points[2].Y - points[0].Y}
 
 	var shader *ebiten.Shader
 	if thickness == 0 {
@@ -803,11 +793,9 @@ func (r *Renderer) FillHexagon(target *ebiten.Image, cx, cy, radius, roundness, 
 
 	r.setDstRectCoords(cx-radius, cy-radius, cx+radius, cy+radius)
 	apothem := (radius - roundness) * Sqrt3Div2
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(cx-tox, cy-toy, apothem, rads)
-	r.opts.Uniforms["Rounding"] = roundness
+	r.setSrcOffsetsRotated(cx, cy, float64(rads))
+	r.setFlatCustomVAs01(apothem, roundness)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderHexagon.Load(), &r.opts)
-	clear(r.opts.Uniforms)
 }
 
 // FillHexagonApothem is an alternative form to [Renderer.FillHexagon]() that
@@ -833,11 +821,9 @@ func (r *Renderer) FillHexagonApothem(target *ebiten.Image, ox, oy, apothem, rou
 	boundingApothem := apothem + max(rounding, 0)
 	radius := boundingApothem / Sqrt3Div2
 	r.setDstRectCoords(ox-radius, oy-radius, ox+radius, oy+radius)
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(ox-tox, oy-toy, apothem, rads)
-	r.opts.Uniforms["Rounding"] = rounding
+	r.setSrcOffsetsRotated(ox, oy, float64(rads))
+	r.setFlatCustomVAs01(apothem, rounding)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderHexagon.Load(), &r.opts)
-	clear(r.opts.Uniforms)
 }
 
 // FillQuad renders a quadrilateral with the current renderer colors.
@@ -915,11 +901,12 @@ func (r *Renderer) internalFillQuad(target *ebiten.Image, quad [4]PointF32, shad
 	}
 	r.setDstRectCoords(minX, minY, maxX, maxY)
 
-	tox, toy := rectOriginF32(target.Bounds())
+	ox, oy := quad[0].X, quad[0].Y
+	r.setSrcOffsets(ox, oy)
 	r.setFlatCustomVAs01(rounding, abs(softEdge))
 	r.opts.Uniforms["Quad"] = [8]float32{
-		quad[0].X - tox, quad[0].Y - toy, quad[1].X - tox, quad[1].Y - toy,
-		quad[2].X - tox, quad[2].Y - toy, quad[3].X - tox, quad[3].Y - toy,
+		0, 0, quad[1].X - ox, quad[1].Y - oy,
+		quad[2].X - ox, quad[2].Y - oy, quad[3].X - ox, quad[3].Y - oy,
 	}
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 	clear(r.opts.Uniforms)
@@ -980,9 +967,10 @@ func (r *Renderer) fillSelfIntersectingQuad(target *ebiten.Image, quad [4]PointF
 	minY, maxY := min(minAY, minBY), max(maxAY, maxBY)
 	r.setDstRectCoords(minX, minY, maxX, maxY)
 	r.setFlatCustomVAs01(roundingA, roundingB)
-	tox, toy := rectOriginF32(target.Bounds())
-	r.opts.Uniforms["TriangleA"] = [6]float32{triA[0].X - tox, triA[0].Y - toy, triA[1].X - tox, triA[1].Y - toy, triA[2].X - tox, triA[2].Y - toy}
-	r.opts.Uniforms["TriangleB"] = [6]float32{triB[0].X - tox, triB[0].Y - toy, triB[1].X - tox, triB[1].Y - toy, triB[2].X - tox, triB[2].Y - toy}
+	ox, oy := quad[0].X, quad[0].Y
+	r.setSrcOffsets(ox, oy)
+	r.opts.Uniforms["TriangleA"] = [6]float32{triA[0].X - ox, triA[0].Y - oy, triA[1].X - ox, triA[1].Y - oy, triA[2].X - ox, triA[2].Y - oy}
+	r.opts.Uniforms["TriangleB"] = [6]float32{triB[0].X - ox, triB[0].Y - oy, triB[1].X - ox, triB[1].Y - oy, triB[2].X - ox, triB[2].Y - oy}
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderQuadSelfIntersect.Load(), &r.opts)
 	clear(r.opts.Uniforms)
 }

@@ -3,11 +3,11 @@ package main
 
 var Quad [4]vec2
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
-	relCoords := targetCoords.xy - imageDstOrigin()
+// Quad is relative to the first point, where fromP0 starts
+func Fragment(_ vec4, fromP0 vec2, color vec4, customVAs vec4) vec4 {
 	rounding := customVAs[0]   // can't be negative (outwards rounding)
 	blurRadius := customVAs[1] // can be zero or positive (inwards softening)
-	dist := min(distanceToQuad(relCoords, Quad)-rounding, 0)
+	dist := min(distanceToQuad(fromP0, Quad)-rounding, 0)
 
 	sigma := abs(blurRadius) / 3.0
 	sigma2 := max(2.0*sigma*sigma, 0.001) // max required to avoid /0

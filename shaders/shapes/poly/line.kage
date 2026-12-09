@@ -1,14 +1,12 @@
 //kage:unit pixels
 package main
 
-var Thickness float
-
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+func Fragment(_ vec4, fromStart vec2, color vec4, customVAs vec4) vec4 {
 	const AAMargin = 1.333
 
-	a, b := customVAs.xy, customVAs.zw
-	dist := distanceToSegment(targetCoords.xy-imageDstOrigin(), a, b)
-	alpha := 1.0 - smoothstep(Thickness/2-AAMargin, Thickness/2, dist)
+	toEnd, thickness := customVAs.xy, customVAs.z
+	dist := distanceToSegment(fromStart, vec2(0), toEnd)
+	alpha := 1.0 - smoothstep(thickness/2-AAMargin, thickness/2, dist)
 	alpha = pow(alpha, 1.0/2.2)
 	return color * alpha
 }

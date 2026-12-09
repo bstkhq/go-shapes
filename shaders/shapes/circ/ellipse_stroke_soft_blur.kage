@@ -1,24 +1,18 @@
 //kage:unit pixels
 package main
 
-var Radians float
 var FastApprox bool // see ellipse.kage
 var InEdge float  // see ellipse_stroke.kage
 var OutEdge float // see ellipse_stroke.kage
 var BlurRadius float
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
-	center := customVAs.xy
-	radius := customVAs.zw // horz and vert radius
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
+	radius := customVAs.xy // horz and vert radius
 
-	p := (targetCoords.xy - imageDstOrigin()) - center
-	if Radians != 0 {
-		p = rotatePoint(p, Radians)
-	}
 	// like circle_stroke_soft_blur.kage, the ring is the outer shape minus the
 	// hole, each blurred on its own
-	dist := distanceToEllipse(p, radius)
-	alpha := erfApproxSDF(dist-OutEdge, BlurRadius) - blurredHole(p, radius, dist)
+	dist := distanceToEllipse(fromCenter, radius)
+	alpha := erfApproxSDF(dist-OutEdge, BlurRadius) - blurredHole(fromCenter, radius, dist)
 	return color * clamp(alpha, 0, 1)
 }
 
@@ -30,11 +24,6 @@ func blurredHole(p, radius vec2, dist float) float {
 	q := max(abs(p), vec2(1e-4))
 	holeWidth := 2.0 * length(q) / length(q/holeRadius)
 	return erfApproxSDF(dist-InEdge, BlurRadius) - erfApproxSDF(dist-InEdge+holeWidth, BlurRadius)
-}
-
-func rotatePoint(p vec2, rads float) vec2 {
-	rc, rs := cos(rads), sin(rads)
-	return vec2(p.x*rc-p.y*rs, p.x*rs+p.y*rc)
 }
 
 // see ellipse.kage for details

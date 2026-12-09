@@ -3,13 +3,12 @@ package main
 
 var Roundings vec4 // inward radii in clockwise order from the top left
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+func Fragment(_ vec4, fromOrigin vec2, color vec4, customVAs vec4) vec4 {
 	const AAMargin = 1.333
 
-	rectOrigin := customVAs.xy
-	rectSize := customVAs.zw
+	rectSize := customVAs.xy
 
-	offsetToCornerTL := (targetCoords.xy - imageDstOrigin()) - rectOrigin
+	offsetToCornerTL := fromOrigin
 	offsetToCornerBR := rectSize - offsetToCornerTL
 	topLeftDist := distanceToCorner(offsetToCornerTL, Roundings[0])
 	topRightDist := distanceToCorner(vec2(offsetToCornerBR.x, offsetToCornerTL.y), Roundings[1])

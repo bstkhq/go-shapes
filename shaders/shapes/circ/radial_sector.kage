@@ -7,18 +7,13 @@ var WedgeNormal vec2
 var InRadius float
 var Rounding float // can only be zero or positive
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+// fromCenter is rotated so that the middle of the sector points right
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
 	const AAMargin = 1.333
 
-	center := customVAs.xy
-	centerDir := customVAs.z
-	outRadius := customVAs.w
+	outRadius := customVAs.x
 
-	relCoords := targetCoords.xy - imageDstOrigin()
-	relCenterCoords := relCoords - center
-
-	p := rotatePoint(relCenterCoords, -centerDir)
-	dist := sdfCircSector(p, WedgeNormal, InRadius, outRadius, Rounding)
+	dist := sdfCircSector(fromCenter, WedgeNormal, InRadius, outRadius, Rounding)
 	alpha := 1.0 - smoothstep(-AAMargin, 0.0, dist)
 	return color * pow(alpha, 1.0/2.2)
 }
@@ -39,7 +34,3 @@ func sdfCircSector(pos vec2, wedgeNormal vec2, inRadius, outRadius, rounding flo
 	return max(l, m) - inRounding - outRounding
 }
 
-func rotatePoint(p vec2, rads float) vec2 {
-	rc, rs := cos(rads), sin(rads)
-	return vec2(p.x*rc-p.y*rs, p.x*rs+p.y*rc)
-}

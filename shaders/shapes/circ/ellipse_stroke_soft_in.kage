@@ -1,33 +1,22 @@
 //kage:unit pixels
 package main
 
-var Radians float
 var FastApprox bool // see ellipse.kage
 var InEdge float     // see ellipse_stroke.kage
 var OutEdge float    // see ellipse_stroke.kage
 var BlurRadius float // can be zero or positive (inwards softening)
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
-	center := customVAs.xy
-	radius := customVAs.zw // horz and vert radius
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
+	radius := customVAs.xy // horz and vert radius
 
-	p := (targetCoords.xy - imageDstOrigin()) - center
-	if Radians != 0 {
-		p = rotatePoint(p, Radians)
-	}
 	// fades from the ring shrunk by the soft edge, like ellipse_soft_in.kage
-	dist := distanceToEllipse(p, radius)
+	dist := distanceToEllipse(fromCenter, radius)
 	ringDist := max(dist-OutEdge, InEdge-dist)
 	fadeDist := max(ringDist+BlurRadius, 0)
 	sigma := BlurRadius / 3.0
 	sigma2 := max(2.0*sigma*sigma, 0.001) // max required to avoid /0
 	alpha := clamp(exp(-(fadeDist*fadeDist)/sigma2), 0, 1)
 	return color * alpha
-}
-
-func rotatePoint(p vec2, rads float) vec2 {
-	rc, rs := cos(rads), sin(rads)
-	return vec2(p.x*rc-p.y*rs, p.x*rs+p.y*rc)
 }
 
 // see ellipse.kage for details

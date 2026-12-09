@@ -1,13 +1,10 @@
 //kage:unit pixels
 package main
 
-var Thickness float
-var BlurRadius float
-
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
-	a, b := customVAs.xy, customVAs.zw
-	dist := distanceToSegment(targetCoords.xy-imageDstOrigin(), a, b) - Thickness/2.0
-	return color * erfApproxSDF(dist, BlurRadius)
+func Fragment(_ vec4, fromStart vec2, color vec4, customVAs vec4) vec4 {
+	toEnd, thickness, blurRadius := customVAs.xy, customVAs.z, customVAs.w
+	dist := distanceToSegment(fromStart, vec2(0), toEnd) - thickness/2.0
+	return color * erfApproxSDF(dist, blurRadius)
 }
 
 func distanceToSegment(p, a, b vec2) float {

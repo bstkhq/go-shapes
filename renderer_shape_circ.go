@@ -40,8 +40,8 @@ func (r *Renderer) FillCircle(target *ebiten.Image, cx, cy, radius float32, flag
 		// No ceil needed: the analytical shader reaches zero at the boundary, so
 		// every pixel center with non-zero output is inside it.
 		memo := r.prepareCircleHull(cx, cy, radius, colorMode, false)
-		tox, toy := rectOriginF32(target.Bounds())
-		r.setFlatCustomVAs(cx-tox, cy-toy, radius, 0.0)
+		r.setSrcOffsets(cx, cy)
+		r.setFlatCustomVAs01(radius, 0)
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderCircle.Load(), &r.opts)
 		r.vertices = r.vertices[:4]
 		r.restoreColors(memo)
@@ -51,8 +51,8 @@ func (r *Renderer) FillCircle(target *ebiten.Image, cx, cy, radius float32, flag
 			r.Warnings.report(WarnIncompatibleFlag, colorMode)
 		}
 		r.setDstRectCoords(cx-radius, cy-radius, cx+radius, cy+radius)
-		tox, toy := rectOriginF32(target.Bounds())
-		r.setFlatCustomVAs(cx-tox, cy-toy, radius, 0.0)
+		r.setSrcOffsets(cx, cy)
+		r.setFlatCustomVAs01(radius, 0)
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderCircle.Load(), &r.opts)
 	}
 }
@@ -90,8 +90,8 @@ func (r *Renderer) FillCircleSoft(target *ebiten.Image, cx, cy, radius float32, 
 	bounding, colorMode := r.readOptInFlagPair(Hull, ColorIntrinsic, flags...)
 	if bounding == Hull {
 		memo := r.prepareCircleHull(cx, cy, outRadius, colorMode, true)
-		tox, toy := rectOriginF32(target.Bounds())
-		r.setFlatCustomVAs(cx-tox, cy-toy, inRadius, abs(softEdge))
+		r.setSrcOffsets(cx, cy)
+		r.setFlatCustomVAs01(inRadius, abs(softEdge))
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 		r.vertices = r.vertices[:4]
 		r.restoreColors(memo)
@@ -101,8 +101,8 @@ func (r *Renderer) FillCircleSoft(target *ebiten.Image, cx, cy, radius float32, 
 			r.Warnings.report(WarnIncompatibleFlag, colorMode)
 		}
 		r.setDstRectCoords(cx-outRadius, cy-outRadius, cx+outRadius, cy+outRadius)
-		tox, toy := rectOriginF32(target.Bounds())
-		r.setFlatCustomVAs(cx-tox, cy-toy, inRadius, abs(softEdge))
+		r.setSrcOffsets(cx, cy)
+		r.setFlatCustomVAs01(inRadius, abs(softEdge))
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 	}
 }
@@ -209,8 +209,8 @@ func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx,
 			r.Warnings.report(WarnIncompatibleFlag, colorMode)
 		}
 		r.setDstRectCoords(cx-outRadius, cy-outRadius, cx+outRadius, cy+outRadius)
-		tox, toy := rectOriginF32(target.Bounds())
-		r.setFlatCustomVAs(cx-tox, cy-toy, radius, thickness)
+		r.setSrcOffsets(cx, cy)
+		r.setFlatCustomVAs01(radius, thickness)
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 	} else { // assume Hull
 		memo := r.memorizeColors()
@@ -245,8 +245,8 @@ func (r *Renderer) strokeCircle(target *ebiten.Image, shader *ebiten.Shader, cx,
 			}
 		}
 
-		tox, toy := rectOriginF32(target.Bounds())
-		r.setFlatCustomVAs(cx-tox, cy-toy, radius, thickness)
+		r.setSrcOffsets(cx, cy)
+		r.setFlatCustomVAs01(radius, thickness)
 		target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 		r.vertices = r.vertices[:4]
 		r.restoreIndices()
@@ -322,14 +322,10 @@ func (r *Renderer) StrokeArc(target *ebiten.Image, cx, cy, radius, startRads, en
 
 	// shader
 	r.setDstRectCoords(minX, minY, maxX, maxY)
+	r.setSrcOffsetsRotated(cx32, cy32, -uradsAddCW(startRads, delta*0.5))
 	s, c := math.Sincos(delta / 2.0)
 	r.setFlatCustomVAs(float32(c), float32(s), radius32, thick32)
-	tox, toy := rectOriginF32(target.Bounds())
-	r.opts.Uniforms["Center"] = [2]float32{cx32 - tox, cy32 - toy}
-	s, c = math.Sincos(uradsAddCW(startRads, delta*0.5))
-	r.opts.Uniforms["Rotation"] = [2]float32{float32(c), float32(s)}
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderArc.Load(), &r.opts)
-	clear(r.opts.Uniforms)
 }
 
 func (r *Renderer) fillCircularSector(target *ebiten.Image, cx, cy float32, radius, startRads, endRads, rounding float64) {
@@ -370,11 +366,11 @@ func (r *Renderer) innerRoundingFillCircularSector(target *ebiten.Image, cx, cy 
 	r.opts.Uniforms["NearCircDist"] = float32(nearCircDist)
 	r.opts.Uniforms["OutRadius"] = float32(radius)
 	r.opts.Uniforms["FarCircCenter"] = [2]float32{float32(farCenterX), float32(farCenterY)}
-	r.opts.Uniforms["Rotation"] = [2]float32{float32(centerDirCos), float32(centerDirSin)}
 
-	r.setFlatCustomVAs(cx, cy, float32(halfCtrAngleSin*(1.0/max(halfCtrAngleCos, 0.0001))), float32(rounding))
 	minX, minY, maxX, maxY := circularSectorBounds(cx, cy, float32(radius), startRads, endRads)
 	r.setDstRectCoords(minX, minY, maxX, maxY)
+	r.setSrcOffsetsRotated(cx, cy, -math.Atan2(centerDirSin, centerDirCos))
+	r.setFlatCustomVAs01(float32(halfCtrAngleSin*(1.0/max(halfCtrAngleCos, 0.0001))), float32(rounding))
 
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderCircularSectorInner.Load(), &r.opts)
 	clear(r.opts.Uniforms)
@@ -430,10 +426,9 @@ func (r *Renderer) innerFillRadialWedge(target *ebiten.Image, cx, cy, inRadius, 
 	r.opts.Uniforms["Radiuses"] = [2]float32{float32(inRadius), float32(outRadius)}
 	r.opts.Uniforms["InPoint"] = [2]float32{float32(inX), float32(inY)}
 	r.opts.Uniforms["OutPoint"] = [2]float32{float32(outX), float32(outY)}
-	r.opts.Uniforms["Rotation"] = [2]float32{float32(centerDirCos), float32(centerDirSin)}
 
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(float32(cx)-tox, float32(cy)-toy, float32(rounding), 0)
+	r.setSrcOffsetsRotated(float32(cx), float32(cy), -centerDir)
+	r.setFlatCustomVAs01(float32(rounding), 0)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderRadialSectorSegment.Load(), &r.opts)
 	clear(r.opts.Uniforms)
 }
@@ -512,8 +507,8 @@ func (r *Renderer) internalFillRadialSector(target *ebiten.Image, cx, cy, inRadi
 	r.opts.Uniforms["WedgeNormal"] = [2]float32{float32(halfCtrAngleSin), float32(halfCtrAngleCos)}
 	r.opts.Uniforms["InRadius"] = inRadius
 	r.opts.Uniforms["Rounding"] = rounding
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(cx-tox, cy-toy, float32(centerDir), outRadius)
+	r.setSrcOffsetsRotated(cx, cy, -centerDir)
+	r.setFlatCustomVAs01(outRadius, 0)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderRadialSector.Load(), &r.opts)
 	clear(r.opts.Uniforms)
 }
@@ -658,7 +653,7 @@ func (r *Renderer) skipEllipseRadii(horzRadius, vertRadius float32) bool {
 func (r *Renderer) drawEllipse(target *ebiten.Image, shader *ebiten.Shader, cx, cy, horzRadius, vertRadius, margin float32, rads float64) {
 	if rads == 0 {
 		r.setDstRectCoords(cx-horzRadius-margin, cy-vertRadius-margin, cx+horzRadius+margin, cy+vertRadius+margin)
-		r.opts.Uniforms["Radians"] = 0
+		r.setSrcOffsets(cx, cy)
 	} else {
 		// growing the rotated bounds by margin on each side covers everything
 		// up to margin outside the edge
@@ -667,9 +662,8 @@ func (r *Renderer) drawEllipse(target *ebiten.Image, shader *ebiten.Shader, cx, 
 		halfWidth := float32(math.Hypot(hRadiusF64*rc, vRadiusF64*rs)) + margin
 		halfHeight := float32(math.Hypot(hRadiusF64*rs, vRadiusF64*rc)) + margin
 		r.setDstRectCoords(cx-halfWidth, cy-halfHeight, cx+halfWidth, cy+halfHeight)
-		r.opts.Uniforms["Radians"] = rads
+		r.setSrcOffsetsRotated(cx, cy, rads)
 	}
-	tox, toy := rectOriginF32(target.Bounds())
-	r.setFlatCustomVAs(cx-tox, cy-toy, horzRadius, vertRadius)
+	r.setFlatCustomVAs01(horzRadius, vertRadius)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 }

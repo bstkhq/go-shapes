@@ -231,12 +231,14 @@ func refErfSDF(sdf, radius float64) float64 {
 
 // A full turn of StrokeArc must draw the same ring as StrokeCircle, which
 // handles negative thickness and strokes past the center with its own code.
+// The arc's positions are rotated, so they round slightly differently, which
+// the gamma can turn into 2 levels near zero alpha.
 func TestStrokeArcFullTurnMatchesCircle(t *testing.T) {
 	strokes := []struct{ radius, thickness float64 }{
 		{40, 10}, {40, -10}, {40, -40}, {40, -41}, {40, -60}, {10, -2}, {0.5, -3},
 		{10, 20}, {10, 21}, {10, 24}, {0, 2},
 	}
-	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 1}}
+	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 2}}
 	pixcheck.Run(t, func() {
 		r := NewRenderer()
 		r.SetColor(color.RGBA{255, 255, 255, 255})

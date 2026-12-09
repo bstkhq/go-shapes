@@ -5,20 +5,16 @@ var TangentDists vec2 // near circ, far circ
 var OutRadius float
 var NearCircDist float
 var FarCircCenter vec2 // far circ distance matches far ring dist
-var Rotation vec2      // (cos, sin) of dir
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+// fromCenter is rotated so that the middle of the sector points right
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
 	const AAMargin = 1.333
 
-	center := customVAs.xy
-	cornerPlaneRefY := customVAs.z // for plane test
-	rounding := customVAs.w        // always positive (used for inwards rounding)
+	cornerPlaneRefY := customVAs.x // for plane test
+	rounding := customVAs.y        // always positive (used for inwards rounding)
 
-	relCoords := targetCoords.xy - imageDstOrigin()
-	relCenterCoords := relCoords - center
-
-	// rotate and mirror
-	p := rotate(relCenterCoords, Rotation)
+	// mirror
+	p := fromCenter
 	p.y = abs(p.y)
 	distToCenter := length(p)
 
@@ -46,9 +42,6 @@ func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
 	return color * pow(alpha, 1.0/2.2)
 }
 
-func rotate(p, dir vec2) vec2 {
-	return vec2(p.x*dir.x+p.y*dir.y, -p.x*dir.y+p.y*dir.x)
-}
 
 func sdfRay(p, dir vec2) float {
 	dir = normalize(dir)

@@ -3,11 +3,11 @@ package main
 
 var Quad [4]vec2 // quad must be canonicalized: CW, and if convex reflex vertex at quad[2]
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+// Quad is relative to the first point, where fromP0 starts
+func Fragment(_ vec4, fromP0 vec2, color vec4, customVAs vec4) vec4 {
 	const AAMargin = 1.333
-	relCoords := targetCoords.xy - imageDstOrigin()
 	rounding := customVAs[0] // can't be negative (outwards rounding)
-	dist := distanceToQuad(relCoords, Quad) - rounding
+	dist := distanceToQuad(fromP0, Quad) - rounding
 	alpha := 1.0 - smoothstep(-AAMargin, 0, dist)
 	alpha = pow(alpha, 1.0/2.2)
 	return color * alpha

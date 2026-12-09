@@ -88,19 +88,13 @@ func TestSharedShaderCode(t *testing.T) {
 		}, "erfApproxSDF")
 	})
 
-	// the same rads must turn every shape the same way, and all the ellipse
-	// functions must measure the same ellipse
-	t.Run("rotation and ellipses", func(t *testing.T) {
-		ellipses := []namedShader{
+	// all the ellipse functions must measure the same ellipse
+	t.Run("ellipses", func(t *testing.T) {
+		checkSharedShaderFuncs(t, []namedShader{
 			{"Ellipse", shaderEllipseSrc}, {"EllipseSoftIn", shaderEllipseSoftInSrc},
 			{"EllipseSoftBlur", shaderEllipseSoftBlurSrc}, {"EllipseStroke", shaderEllipseStrokeSrc},
 			{"EllipseStrokeSoftIn", shaderEllipseStrokeSoftInSrc},
 			{"EllipseStrokeSoftBlur", shaderEllipseStrokeSoftBlurSrc},
-		}
-		rotated := slices.Concat(ellipses, []namedShader{
-			{"Hexagon", shaderHexagonSrc}, {"RadialSector", shaderRadialSectorSrc},
-		})
-		checkSharedShaderFuncs(t, rotated, "rotatePoint")
-		checkSharedShaderFuncs(t, ellipses, "distanceToEllipse")
+		}, "distanceToEllipse")
 	})
 }

@@ -6,13 +6,14 @@ package main
 var TriangleA [3]vec2 // must be CW
 var TriangleB [3]vec2 // must be CW
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+// TriangleA and TriangleB are relative to the quad's first point, where
+// fromP0 starts
+func Fragment(_ vec4, fromP0 vec2, color vec4, customVAs vec4) vec4 {
 	const AAMargin = 1.333
-	relCoords := targetCoords.xy - imageDstOrigin()
 	rounding := customVAs.xy // rounding can't be negative
 	dist := min(
-		distanceToTriangle(relCoords, TriangleA[0], TriangleA[1], TriangleA[2])-rounding[0],
-		distanceToTriangle(relCoords, TriangleB[0], TriangleB[1], TriangleB[2])-rounding[1],
+		distanceToTriangle(fromP0, TriangleA[0], TriangleA[1], TriangleA[2])-rounding[0],
+		distanceToTriangle(fromP0, TriangleB[0], TriangleB[1], TriangleB[2])-rounding[1],
 	)
 
 	alpha := 1.0 - smoothstep(-AAMargin, 0, dist)

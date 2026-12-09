@@ -4,13 +4,12 @@ package main
 var InnerThickness float
 var Rounding float
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+func Fragment(_ vec4, fromOrigin vec2, color vec4, customVAs vec4) vec4 {
 	const AAMargin = 1.333
 
-	origin := customVAs.xy
-	size := customVAs.zw
+	size := customVAs.xy
 
-	p := (targetCoords.xy - imageDstOrigin()) - origin - size/2
+	p := fromOrigin - size/2
 	dist := distanceToRoundedRect(p, size.x, size.y, Rounding)
 	alpha := (1.0 - smoothstep(-AAMargin, 0, dist)) * (smoothstep(-InnerThickness, -InnerThickness+AAMargin, dist))
 	alpha = pow(alpha, 1.0/2.2)

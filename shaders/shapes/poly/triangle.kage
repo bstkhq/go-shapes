@@ -1,15 +1,15 @@
 //kage:unit pixels
 package main
 
-var P0 vec2
+// P1 and P2 are relative to the first point
 var P1 vec2
 var P2 vec2
 
-func Fragment(targetCoords vec4, _ vec2, color vec4, customVAs vec4) vec4 {
+func Fragment(_ vec4, fromP0 vec2, color vec4, customVAs vec4) vec4 {
 	const AAMargin = 1.333
 
 	rounding := customVAs[0] // can only be positive for outwards rounding
-	dist := distanceToTriangle(targetCoords.xy-imageDstOrigin(), P0, P1, P2)
+	dist := distanceToTriangle(fromP0, vec2(0), P1, P2)
 	alpha := 1.0 - smoothstep(-AAMargin, 0, dist-rounding)
 	alpha = pow(alpha, 1.0/2.2)
 	return color * alpha

@@ -52,7 +52,7 @@ When writing a shader, you should consider and test this to see if it's relevant
 
 ## Performance
 
-- Use custom vertex attributes when possible to avoid breaking batching during consecutive calls to the same shader. In case of insufficient custom VAs, prioritize the VAs for the most commonly changing parameters (e.g. for animation).
+- Use custom vertex attributes when possible to avoid breaking batching during consecutive calls to the same shader. In case of insufficient custom VAs, prioritize the VAs for the most commonly changing parameters (e.g. for animation). For shaders that don't use source images, remember that SrcX and SrcY can also be used.
 - Use `sourceCoords` for positioning rather than `targetCoords` when possible. `targetCoords` need to use `imageDstOrigin()` and introduce an extra uniform internally for Ebitengine. `srcImageOrigin()` also introduces a uniform in the same way.
 - Theoretically, we could implement batched versions of some multi-step functions. This is currently outside scope.
 
