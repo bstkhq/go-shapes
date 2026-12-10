@@ -43,7 +43,7 @@ func (s shapeType) String() string {
 // can be shapeQuad, shapeTriangle, shapeLine and shapePoint. the float is the
 // offset reached (signed, used to detect the maximum collapse into a point)
 //
-// quad points must be given in clockwise order, +y axis goes down
+// quad must be in the canonical form from [canonicalizeQuadCW]
 func offsetQuad(quad [4]PointF32, offset float32) ([4]PointF32, shapeType, float32) {
 	if offset > 0 {
 		return offsetQuadNaive(quad, offset), shapeQuad, offset
@@ -109,8 +109,8 @@ func lineIntersect(p1, d1, p2, d2 PointF32) PointF32 {
 // shrinkQuad returns the quad with the edges offset inwards by offset, the
 // resulting shape and the offset reached (magnitude)
 //
-// offset is a magnitude, so it must be >= 0. quad points must be given
-// in clockwise order, +y axis goes down
+// offset is a magnitude, so it must be >= 0. quad must be in the canonical
+// form from [canonicalizeQuadCW]
 func shrinkQuad(quad [4]PointF32, offset float32) ([4]PointF32, shapeType, float32) {
 	if offset < 0 {
 		panic("offset must be non-negative")
@@ -209,7 +209,8 @@ type skeletonOffset struct {
 // skeleton edge collapse. check wikipedia or whatever for more details on
 // straight skeleton algorithms
 //
-// precondition: edges = quadNormalizedEdges(quad)
+// precondition: quad in the canonical form from [canonicalizeQuadCW], and
+// edges = quadNormalizedEdges(quad)
 func firstQuadSkeletonOffset(quad [4]PointF32, edges [4]PointF32, maxOffset float32) skeletonOffset {
 	// bisectors for each vertex (unnormalized)
 	var bisectors [4]PointF32
@@ -217,6 +218,16 @@ func firstQuadSkeletonOffset(quad [4]PointF32, edges [4]PointF32, maxOffset floa
 	bisectors[1] = edges[1].Sub(edges[0])
 	bisectors[2] = edges[2].Sub(edges[1])
 	bisectors[3] = edges[3].Sub(edges[2])
+
+	// vertsCollapse needs all bisectors to point inwards, the direction
+	// vertices move while the quad shrinks. it ignores intersections behind
+	// vertexA, so a bisector pointing outwards would hide a real collapse. the
+	// bisector of a reflex vertex points outwards, so it must be flipped. a
+	// general quad would need this check at every vertex, but in canonical form
+	// only quad[2] can be reflex
+	if edges[1].cross(edges[2]) < 0 {
+		bisectors[2] = bisectors[2].Scale(-1)
+	}
 
 	// collapse vertices. notice that collapseKJ is the distance *along
 	// the bisector*, while offsetJK is the distance *along the normals*
@@ -253,9 +264,12 @@ func firstQuadSkeletonOffset(quad [4]PointF32, edges [4]PointF32, maxOffset floa
 		return out
 	}
 
-	// line collapse (technically it might also be a point, but line covers it as well)
-	hasLine01_23 := (offset01 < math.MaxFloat32 && abs(offset01-offset23) < 1e-4)
-	hasLine12_30 := (offset12 < math.MaxFloat32 && abs(offset12-offset30) < 1e-4)
+	// line collapse (technically it might also be a point, but line covers it
+	// as well). opposite edges collapsing together only matter if no edge
+	// collapses earlier
+	firstOffset := min(offset01, offset12, offset23, offset30)
+	hasLine01_23 := (offset01 < math.MaxFloat32 && abs(offset01-offset23) < 1e-4 && offset01-firstOffset < 1e-4)
+	hasLine12_30 := (offset12 < math.MaxFloat32 && abs(offset12-offset30) < 1e-4 && offset12-firstOffset < 1e-4)
 	if hasLine01_23 && (!hasLine12_30 || offset12 > offset01) { // disambiguation is for parallelograms
 		out.Offset = offset01
 		out.Points[0], out.Points[1] = inter01, inter23
@@ -268,7 +282,7 @@ func firstQuadSkeletonOffset(quad [4]PointF32, edges [4]PointF32, maxOffset floa
 
 	// triangle collapse
 	out.Shape = shapeTriangle
-	out.Offset = min(offset01, offset12, offset23, offset30)
+	out.Offset = firstOffset
 	if out.Offset > maxOffset {
 		return out // performance cutoff
 	}

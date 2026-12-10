@@ -156,10 +156,8 @@ func shortCramer[Float ~float32 | ~float64](a1, b1, c1, a2, b2, c2 Float) (Float
 
 	// actual application of cramer's rule
 	x := (b2*-c1 - b1*-c2) / xdiv
-	if b1 != 0 {
-		return x, (-c1 - a1*x) / b1
-	}
-	return x, (-c2 - a2*x) / b2
+	y := (a2*c1 - a1*c2) / xdiv
+	return x, y
 }
 
 // given a line equation in the form Ax + By + C = 0, it returns

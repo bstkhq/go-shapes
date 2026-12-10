@@ -352,3 +352,38 @@ func wrap[Float ~float32 | ~float64 | ~int | ~uint8 | ~int8](x, lo, hi Float) Fl
 	}
 	return x
 }
+
+type pointsDragger struct {
+	wasPressed  bool
+	prevPressed int
+}
+
+func (pd *pointsDragger) Update(points []PointF32) {
+	if !ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
+		pd.wasPressed = false
+		pd.prevPressed = -1
+		return
+	}
+
+	dragPtIndex := -1
+	nearestPtDist := Float32Inf()
+	x, y := ebiten.CursorPosition()
+	p := PtF32(x, y)
+	for i, point := range points {
+		l := point.Sub(p).Length()
+		if l < float32(nearestPtDist) && l < 16 {
+			nearestPtDist = l
+			dragPtIndex = i
+		}
+	}
+
+	if pd.wasPressed {
+		dragPtIndex = pd.prevPressed
+	} else {
+		pd.prevPressed = dragPtIndex
+	}
+	if dragPtIndex != -1 {
+		points[dragPtIndex] = p
+	}
+	pd.wasPressed = true
+}
