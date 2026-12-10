@@ -1,0 +1,13 @@
+//kage:unit pixels
+package main
+
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
+	const AAMargin = 1.333
+
+	radius := customVAs.x
+
+	dist := length(fromCenter) - radius
+	alpha := 1.0 - smoothstep(-AAMargin, 0, dist)
+	alpha = pow(alpha, 1.0/2.2)
+	return color * alpha
+}

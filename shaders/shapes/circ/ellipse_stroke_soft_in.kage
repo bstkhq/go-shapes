@@ -1,0 +1,44 @@
+//kage:unit pixels
+package main
+
+var FastApprox bool // see ellipse.kage
+var BlurRadius float // can be zero or positive (inwards softening)
+
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
+	radius := customVAs.xy                      // horz and vert radius
+	inEdge, outEdge := customVAs.z, customVAs.w // see ellipse_stroke.kage
+
+	// fades from the ring shrunk by the soft edge, like ellipse_soft_in.kage
+	dist := distanceToEllipse(fromCenter, radius)
+	ringDist := max(dist-outEdge, inEdge-dist)
+	fadeDist := max(ringDist+BlurRadius, 0)
+	sigma := BlurRadius / 3.0
+	sigma2 := max(2.0*sigma*sigma, 0.001) // max required to avoid /0
+	alpha := clamp(exp(-(fadeDist*fadeDist)/sigma2), 0, 1)
+	return color * alpha
+}
+
+// see ellipse.kage for details
+func distanceToEllipse(p vec2, radius vec2) float {
+	if FastApprox {
+		k1 := length(p / radius)
+		k2 := length(p / (radius * radius))
+		return k1 * (k1 - 1.0) / k2
+	}
+
+	k := p / radius
+	distSign := sign(dot(k, k) - 1.0)
+	p = abs(p)
+	p = max(p, vec2(1e-8))
+	curvScale := vec2(1.0, -1.0) * (radius.x*radius.x - radius.y*radius.y) / (radius * radius * radius * radius)
+	guess := radius * vec2(0.70710678)
+	for i := 0; i < 3; i++ {
+		curvCenter := curvScale * guess * guess * guess
+		curvRadius := length(guess - curvCenter)
+		toP := p - curvCenter
+		circleNearest := curvCenter + toP*curvRadius/length(toP)
+		circleNearest = max(circleNearest, 0)
+		guess = circleNearest / length(circleNearest/radius)
+	}
+	return length(p-guess) * distSign
+}

@@ -17,7 +17,7 @@ func PtF32[T ~float32 | ~float64 | ~int | ~int32 | ~int64](x, y T) PointF32 {
 
 // RoundInt rounds a PointF32 into an image.Point.
 func (p PointF32) RoundInt() image.Point {
-	return image.Pt(int(p.X+0.5), int(p.Y+0.5))
+	return image.Pt(roundF32ToInt(p.X), roundF32ToInt(p.Y))
 }
 
 // Sub returns p - o.
@@ -89,4 +89,21 @@ func (p PointF32) Rotate(rads float64) PointF32 {
 
 func (p PointF32) yDownNormal() PointF32 {
 	return PtF32(p.Y, -p.X)
+}
+
+// GrowXY creates a RectF32 extending by width and height from the current
+// point.
+func (p PointF32) GrowXY(width, height float32) RectF32 {
+	return rectF32(p.X, p.Y, p.X+width, p.Y+height)
+}
+
+// Grow creates a RectF32 extending by size from the current point.
+func (p PointF32) Grow(size PointF32) RectF32 {
+	return rectF32(p.X, p.Y, p.X+size.X, p.Y+size.Y)
+}
+
+// Join creates a RectF32 with top-left and bottom-right corners based on
+// p and o.
+func (p PointF32) Join(o PointF32) RectF32 {
+	return rectF32(p.X, p.Y, o.X, o.Y)
 }

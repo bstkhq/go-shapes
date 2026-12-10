@@ -1,0 +1,54 @@
+//kage:unit pixels
+package main
+
+var FastApprox bool    // see ellipse.kage
+var BlurRadius float
+var HoleGainRatio float // the hole's gain relative to the outer shape
+
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
+	radius := customVAs.xy                      // horz and vert radius
+	inEdge, outEdge := customVAs.z, customVAs.w // see ellipse_stroke.kage
+
+	// like circle_stroke_soft_blur.kage, the ring is the outer shape minus the
+	// hole, each blurred on its own
+	dist := distanceToEllipse(fromCenter, radius)
+	alpha := erfApproxSDF(dist-outEdge, BlurRadius) - HoleGainRatio*erfApproxSDF(dist-inEdge, BlurRadius)
+	return color * clamp(alpha, 0, 1)
+}
+
+// see ellipse.kage for details
+func distanceToEllipse(p vec2, radius vec2) float {
+	if FastApprox {
+		k1 := length(p / radius)
+		k2 := length(p / (radius * radius))
+		return k1 * (k1 - 1.0) / k2
+	}
+
+	k := p / radius
+	distSign := sign(dot(k, k) - 1.0)
+	p = abs(p)
+	p = max(p, vec2(1e-8))
+	curvScale := vec2(1.0, -1.0) * (radius.x*radius.x - radius.y*radius.y) / (radius * radius * radius * radius)
+	guess := radius * vec2(0.70710678)
+	for i := 0; i < 3; i++ {
+		curvCenter := curvScale * guess * guess * guess
+		curvRadius := length(guess - curvCenter)
+		toP := p - curvCenter
+		circleNearest := curvCenter + toP*curvRadius/length(toP)
+		circleNearest = max(circleNearest, 0)
+		guess = circleNearest / length(circleNearest/radius)
+	}
+	return length(p-guess) * distSign
+}
+
+// see rect_soft_blur.kage for details
+func erfApproxSDF(sdf, radius float) float {
+	sigma := max(radius/3.0, 0.001)
+
+	const Sqrt2 = 1.41421356237
+	x := -sdf / (sigma * Sqrt2)
+	a := abs(x)
+	t := 1.0 / (1.0 + 0.3275911*a)
+	y := 1.0 - (((((1.061405429*t-1.453152027)*t)+1.421413741)*t-0.284496736)*t+0.254829592)*t*exp(-a*a)
+	return clamp(0.5*(1.0+(sign(x)*y)), 0, 1)
+}

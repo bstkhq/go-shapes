@@ -1,0 +1,16 @@
+//kage:unit pixels
+package main
+
+func Fragment(_ vec4, fromCenter vec2, color vec4, customVAs vec4) vec4 {
+	radius := customVAs.x
+	thickness := customVAs.y
+	blurRadius := customVAs.z // can be zero or positive (inwards softening)
+
+	// fades from the ring shrunk by the soft edge, like circle_soft_in.kage
+	ringDist := abs(length(fromCenter)-radius) - thickness/2.0
+	dist := max(ringDist+blurRadius, 0)
+	sigma := blurRadius / 3.0
+	sigma2 := max(2.0*sigma*sigma, 0.001) // max required to avoid /0
+	alpha := clamp(exp(-(dist*dist)/sigma2), 0, 1)
+	return color * alpha
+}
