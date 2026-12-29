@@ -408,3 +408,153 @@ func refBlurredShape(size int, sigma float64, inside func(x, y float64) bool) *i
 	}
 	return img
 }
+
+// Inner rounding only cuts corners away, so FillRadialSector with inner
+// rounding must stay inside the sector drawn without rounding. It must also
+// keep every pixel further than the rounding from the sector's edge, as a
+// circle of that radius around it fits inside the sector. Both hold at any
+// rounding, so the roundings go up to the thickness, where nothing is left.
+func TestFillRadialSectorInnerRoundingStaysInside(t *testing.T) {
+	pixcheck.Run(t, func() {
+		r := NewRenderer()
+		r.SetColor(color.RGBA{255, 255, 255, 255})
+		target := ebiten.NewImage(refSectorSize, refSectorSize)
+		for _, sector := range refSectors {
+			plain := sector.draw(r, target, 0)
+			thickness := sector.outRadius - sector.inRadius
+			for step := 1; step <= 16; step++ {
+				rounding := thickness * float64(step) / 16
+				img := sector.draw(r, target, rounding)
+				outside, missing := 0, 0
+				for i := 0; i < refSectorSize*refSectorSize; i++ {
+					drawn := img.Pix[i*4+3] > 128
+					if drawn && plain.Pix[i*4+3] == 0 {
+						outside++
+					}
+					// one pixel of margin for the antialiased edge
+					deep := sector.edgeDist(i%refSectorSize, i/refSectorSize) > rounding+1
+					if deep && !drawn {
+						missing++
+					}
+				}
+				if outside > 0 || missing > 0 {
+					t.Errorf("%v, rounding %.1f: %d pixels outside the sector, %d deep pixels missing", sector, rounding, outside, missing)
+				}
+			}
+		}
+	})
+}
+
+// As inner rounding grows, FillRadialSector must shrink the sector smoothly
+// until nothing is left. Past the collapse it fades out by convention, with no
+// exact shape to compare with, so the test follows the drawn area as the
+// rounding grows.
+func TestFillRadialSectorRoundingFadesSmoothly(t *testing.T) {
+	const MaxGrowth = 1.0 // area in px a step may gain, for antialiasing noise
+	const MaxJump = 0.02  // drop after narrowing, of the area without rounding
+	pixcheck.Run(t, func() {
+		r := NewRenderer()
+		r.SetColor(color.RGBA{255, 255, 255, 255})
+		target := ebiten.NewImage(refSectorSize, refSectorSize)
+		area := func(sector refSector, rounding float64) float64 {
+			img := sector.draw(r, target, rounding)
+			sum := 0
+			for i := 3; i < len(img.Pix); i += 4 {
+				sum += int(img.Pix[i])
+			}
+			return float64(sum) / 255
+		}
+
+		for _, sector := range refSectors {
+			fullArea := area(sector, 0)
+			maxJump := MaxJump * fullArea
+			thickness := sector.outRadius - sector.inRadius
+			prevRounding, prevArea := 0.0, fullArea
+			for rounding := 0.5; rounding <= thickness; rounding += 0.5 {
+				nextArea := area(sector, rounding)
+				if nextArea > prevArea+MaxGrowth {
+					t.Errorf("%v: area grows from %.0f to %.0f at rounding %v", sector, prevArea, nextArea, rounding)
+				} else if prevArea-nextArea > maxJump {
+					// the exact shape drops steeply right before collapsing,
+					// so narrow the drop down: a continuous drop shrinks along
+					// the way, but a jump keeps its size
+					a, b, areaA, areaB := prevRounding, rounding, prevArea, nextArea
+					for b-a > 1.0/256 {
+						mid := (a + b) / 2
+						areaMid := area(sector, mid)
+						if areaA-areaMid > areaMid-areaB {
+							b, areaB = mid, areaMid
+						} else {
+							a, areaA = mid, areaMid
+						}
+					}
+					if areaA-areaB > maxJump {
+						t.Errorf("%v: area jumps from %.0f to %.0f at rounding %.3f", sector, areaA, areaB, b)
+					}
+				}
+				prevRounding, prevArea = rounding, nextArea
+			}
+			if prevArea > 0 {
+				t.Errorf("%v: area %.0f left at rounding %v", sector, prevArea, thickness)
+			}
+		}
+	})
+}
+
+// refSectors are the shapes for the FillRadialSector rounding tests. They
+// include pies narrower and wider than 180º, and annular sectors with thin and
+// thick rings, small holes, and narrow to wide apertures.
+var refSectors = []refSector{
+	{0, 160, 90}, {0, 160, 135}, {0, 160, 200}, {0, 160, 270},
+	{32, 160, 135}, {64, 160, 90}, {2, 160, 135}, {8, 160, 90},
+	{100, 160, 45}, {16, 160, 30}, {8, 160, 270}, {32, 160, 180},
+}
+
+// refSector is a FillRadialSector shape for the rounding tests, centered off
+// the pixel grid on a refSectorSize canvas and pointing in a direction that
+// isn't axis aligned. An inRadius of 0 makes a pie.
+type refSector struct{ inRadius, outRadius, apertureDeg float64 }
+
+const refSectorSize = 400
+
+var refSectorCenter = [2]float64{200.3, 199.6}
+
+func (s refSector) String() string {
+	return fmt.Sprintf("in %v, out %v, aperture %vº", s.inRadius, s.outRadius, s.apertureDeg)
+}
+
+func (s refSector) rads() (startRads, endRads float64) {
+	const CenterDir = 1.1
+	half := s.apertureDeg * math.Pi / 360
+	return normURads(CenterDir - half), normURads(CenterDir + half)
+}
+
+// draw renders the sector with the given inner rounding on a cleared target,
+// and returns the target's pixels
+func (s refSector) draw(r *Renderer, target *ebiten.Image, rounding float64) *image.RGBA {
+	startRads, endRads := s.rads()
+	target.Clear()
+	r.FillRadialSector(target, float32(refSectorCenter[0]), float32(refSectorCenter[1]), float32(s.inRadius), float32(s.outRadius), startRads, endRads, float32(-rounding))
+	return pixcheck.Read(target)
+}
+
+// edgeDist returns how far the center of pixel (x, y) is from the sector's
+// edge, or 0 if it's outside the sector
+func (s refSector) edgeDist(x, y int) float64 {
+	startRads, _ := s.rads()
+	aperture := s.apertureDeg * math.Pi / 180
+	px := float64(x) + 0.5 - refSectorCenter[0]
+	py := float64(y) + 0.5 - refSectorCenter[1]
+	radius := math.Hypot(px, py)
+	if radius < s.inRadius || radius > s.outRadius || uradsDeltaCW(startRads, normURads(math.Atan2(py, px))) > aperture {
+		return 0
+	}
+
+	dist := min(s.outRadius-radius, radius-s.inRadius)
+	for _, rads := range []float64{startRads, startRads + aperture} {
+		sin, cos := math.Sincos(rads)
+		along := clamp(px*cos+py*sin, s.inRadius, s.outRadius)
+		dist = min(dist, math.Hypot(px-along*cos, py-along*sin))
+	}
+	return dist
+}

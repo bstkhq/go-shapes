@@ -552,7 +552,9 @@ func (r *Renderer) FillRadialSector(target *ebiten.Image, cx, cy, inRadius, outR
 // precondition: angles are normalized to [0, 2*pi)
 func (r *Renderer) internalFillRadialSector(target *ebiten.Image, cx, cy, inRadius, outRadius float32, startRads, endRads float64, rounding float32) {
 	if rounding < 0 {
-		if inRadius == 0 {
+		// the circular sector path assumes a convex center corner. wider pies
+		// go through the annular path, which keeps their center sharp
+		if inRadius == 0 && uradsDeltaCW(startRads, endRads) <= math.Pi {
 			r.fillCircularSector(target, cx, cy, float64(outRadius), startRads, endRads, float64(rounding))
 		} else {
 			r.innerRoundingFillAnnularSector(target, float64(cx), float64(cy), float64(inRadius), float64(outRadius), startRads, endRads, float64(-rounding))
@@ -583,57 +585,75 @@ func (r *Renderer) internalFillRadialSector(target *ebiten.Image, cx, cy, inRadi
 	clear(r.opts.Uniforms)
 }
 
-// precondition: rounding must be > 0. ws, wc are sin and cos of halfDelta
+// innerRoundingFillAnnularSector draws an annular sector with inner rounding.
+// it finds the smaller sector that, rounded outwards by the rounding, gives the
+// intended shape. its radii and straight sides are moved in by the rounding.
+// that smaller sector is then drawn with outwards rounding.
+//
+// precondition: rounding must be > 0.
 func (r *Renderer) innerRoundingFillAnnularSector(target *ebiten.Image, cx, cy, inRadius, outRadius, startRads, endRads, rounding float64) {
 	if rounding <= 0 {
 		panic("rounding <= 0")
 	}
 
-	// shrink radiuses
+	// shrink radii for the smaller sector
 	arcCollapse := -min((outRadius-inRadius)-rounding*2, 0)
+	var shrunkIn, shrunkOut float64
 	if arcCollapse == 0 {
-		inRadius += rounding
-		outRadius -= rounding
+		shrunkIn = inRadius + rounding
+		shrunkOut = outRadius - rounding
 	} else if arcCollapse >= rounding {
 		return // nothing to draw, shape fully collapsed
-	} else { // partial collapse, in/out radius become the same and expansion starts to shrink
-		outRadius = inRadius + (outRadius-inRadius)/2.0
-		inRadius = outRadius
-		// effective rounding will become rounding - arcCollapse for the arc,
-		// but full rounding still has to be applied to the cut itself
+	} else { // partial collapse, in/out radius become the same
+		shrunkOut = inRadius + (outRadius-inRadius)/2.0
+		shrunkIn = shrunkOut
+		// effective rounding will become rounding - arcCollapse for the arc
 	}
 
-	if rounding > 2*inRadius || inRadius <= 0 {
+	// the shrinking above always leaves shrunkIn > 0 and rounding <= 2*shrunkIn
+	if rounding > 2*shrunkIn || shrunkIn <= 0 {
 		panic("unreachable")
 	}
 
-	// compute cut sector origin, which is displaced alongside centerDir
+	// the straight sides move in by the rounding, like the radii. their limit
+	// is set by the radii, though: past half the thickness, the shrunk arcs
+	// meet and the arc only fades out. we stop the straight sides there.
+	sideInset := min(rounding, (outRadius-inRadius)/2)
+
 	centralAngle := uradsDeltaCW(startRads, endRads)
 	halfCtrAngle := centralAngle * 0.5
 	centerDir := uradsAddCW(startRads, halfCtrAngle)
 	halfCtrAngleSin, halfCtrAngleCos := math.Sincos(halfCtrAngle)
-	dirOffset := rounding / halfCtrAngleSin
+	// offset along centerDir from the original sector to the smaller one
+	dirOffset := sideInset / halfCtrAngleSin
 	cds, cdc := math.Sincos(centerDir)
 
-	// handle shape collapses
-	if dirOffset >= inRadius && halfCtrAngle < math.Pi/2 {
-		// note: when aperture is very large, point and circular sector collapse can't
-		// happen. we check delta < math.Pi as a broad estimate, but I'm not sure this is
-		// always correct / sufficient.
-		outRadius += rounding
+	// below 180º, once the smaller sector's center passes the shrunk inner arc,
+	// the inner arc no longer cuts it and the shape becomes a pie
+	if dirOffset >= shrunkIn && halfCtrAngle < math.Pi/2 {
 		r.innerRoundingFillCircularSector(target, float32(cx), float32(cy), startRads, endRads, outRadius, cds, cdc, halfCtrAngleSin, halfCtrAngleCos, rounding)
 		return
 	}
 
-	var relInCut, relOutCut [2]float64
-	if inRadius > 0 {
-		relInCut, _, _ = circIntersect(0, 0, inRadius, halfCtrAngleCos*inRadius, halfCtrAngleSin*inRadius, rounding)
-	} else { // inRadius <= 0, treat separately as a collapsed pie
-		relInCut[0], relInCut[1] = dirOffset, 0
+	// sideCut finds where the smaller sector's straight side meets one of its
+	// arcs: its inner corner (relInCut) for shrunkIn, or its outer corner
+	// (relOutCut) for shrunkOut. the result is computed as if the sector were
+	// centered at (0, 0) and pointed right, and innerFillRadialWedge moves and
+	// rotates it into place.
+	sideCut := func(radius float64) [2]float64 {
+		// the perpendicular from the center to the side is sideInset long, so
+		// the corner is sqrt(radius² - sideInset²) further along the side from
+		// where the perpendicular meets it. max(0) absorbs float errors in
+		// collapsed pies, where sideInset reaches the radius exactly
+		along := math.Sqrt(max(0, radius*radius-sideInset*sideInset))
+		return [2]float64{
+			sideInset*halfCtrAngleSin + along*halfCtrAngleCos,
+			along*halfCtrAngleSin - sideInset*halfCtrAngleCos,
+		}
 	}
 
-	relOutCut, _, _ = circIntersect(0, 0, outRadius, halfCtrAngleCos*outRadius, halfCtrAngleSin*outRadius, rounding)
-	r.innerFillRadialWedge(target, cx, cy, inRadius, outRadius, centerDir, cds, cdc, relInCut[0], relInCut[1], relOutCut[0], relOutCut[1], rounding-arcCollapse)
+	relInCut, relOutCut := sideCut(shrunkIn), sideCut(shrunkOut)
+	r.innerFillRadialWedge(target, cx, cy, shrunkIn, shrunkOut, centerDir, cds, cdc, relInCut[0], relInCut[1], relOutCut[0], relOutCut[1], rounding-arcCollapse)
 }
 
 // FillEllipse draws a smooth filled ellipse.
