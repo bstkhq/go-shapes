@@ -141,40 +141,6 @@ func toLinearFormABC[Float ~float32 | ~float64](ox, oy, fx, fy Float) (Float, Fl
 	return a, b, c
 }
 
-// If we had two line equations like this:
-// >> a1*x + b1*y = c1
-// >> a2*x + b2*y = c2
-// We would apply cramer's rule to solve the system:
-// >> x = (b2*c1 - b1*c2)/(b2*a1 - b1*a2)
-// This function solves this system, but assuming c1 and c2 have
-// a negative sign (ax + by + c = 0). It returns false if the lines
-// are parallel.
-func shortCramer[Float ~float32 | ~float64](a1, b1, c1, a2, b2, c2 Float) (Float, Float, bool) {
-	xdiv := b2*a1 - b1*a2
-	if xdiv == 0 {
-		return 0, 0, false
-	}
-
-	// actual application of cramer's rule
-	x := (b2*-c1 - b1*-c2) / xdiv
-	y := (a2*c1 - a1*c2) / xdiv
-	return x, y, true
-}
-
-// given a line equation in the form Ax + By + C = 0, it returns
-// C1 and C2 such that two new line equations can be created that
-// are parallel to the original line, but at distance 'dist' from it.
-// It also returns hypot(a, b), which is the length of the line and
-// can be useful in some contexts.
-func parallelsAtDist[Float ~float32 | ~float64](a, b, c, dist Float) (Float, Float, Float) {
-	norm := Float(math.Hypot(float64(a), float64(b)))
-	if norm == 0 {
-		return c, c, norm // degenerate case
-	}
-	shift := dist * norm
-	return c - shift, c + shift, norm
-}
-
 func distToLineF32(coords, start, end PointF32) float32 {
 	if start.X == end.X {
 		return abs(coords.X - end.X)

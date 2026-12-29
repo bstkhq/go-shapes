@@ -165,40 +165,31 @@ func shrinkLine(p1, p2 PointF32, offset float32) (PointF32, PointF32, shapeType,
 
 // offset is a magnitude (>= 0). the returned float32 is the offset reached
 // (magnitude)
-//
-// triangle points must be given in clockwise order, +y axis goes down
 func shrinkTriangle(p1, p2, p3 PointF32, area float32, offset float32) (PointF32, PointF32, PointF32, shapeType, float32) {
-	a12, b12, c12 := toLinearFormABC(p1.X, p1.Y, p2.X, p2.Y)
-	a23, b23, c23 := toLinearFormABC(p2.X, p2.Y, p3.X, p3.Y)
-	a31, b31, c31 := toLinearFormABC(p3.X, p3.Y, p1.X, p1.Y)
-	c1_12, c2_12, l12 := parallelsAtDist(a12, b12, c12, offset)
-	c1_23, c2_23, l23 := parallelsAtDist(a23, b23, c23, offset)
-	c1_31, c2_31, l31 := parallelsAtDist(a31, b31, c31, offset)
-
+	l12 := p2.Sub(p1).Length()
+	l23 := p3.Sub(p2).Length()
+	l31 := p1.Sub(p3).Length()
 	perimeter := l12 + l23 + l31
 	if perimeter < 1e-6 {
 		return p1, PointF32{}, PointF32{}, shapePoint, 0
 	}
+
+	incenter := PtF32(
+		(l23*p1.X+l31*p2.X+l12*p3.X)/perimeter,
+		(l23*p1.Y+l31*p2.Y+l12*p3.Y)/perimeter,
+	)
 	maxOffset := area / (0.5 * perimeter)
-	if offset < maxOffset {
-		if a12*p3.X+b12*p3.Y+c12 > 0 { // fancy winding order test
-			c12, c23, c31 = c1_12, c1_23, c1_31
-		} else {
-			c12, c23, c31 = c2_12, c2_23, c2_31
-		}
-		x1, y1, ok1 := shortCramer(a31, b31, c31, a12, b12, c12)
-		x2, y2, ok2 := shortCramer(a12, b12, c12, a23, b23, c23)
-		x3, y3, ok3 := shortCramer(a23, b23, c23, a31, b31, c31)
-		if ok1 && ok2 && ok3 {
-			return PtF32(x1, y1), PtF32(x2, y2), PtF32(x3, y3), shapeTriangle, offset
-		}
+	if offset >= maxOffset {
+		return incenter, PointF32{}, PointF32{}, shapePoint, maxOffset
 	}
 
-	// collapse into point, also if the points are so close to collinear that
-	// some edges are parallel
-	cx := (l23*p1.X + l31*p2.X + l12*p3.X) / perimeter
-	cy := (l23*p1.Y + l31*p2.Y + l12*p3.Y) / perimeter
-	return PtF32(cx, cy), PointF32{}, PointF32{}, shapePoint, maxOffset
+	// moving the edges inwards is the same as scaling the triangle towards
+	// its incenter
+	t := offset / maxOffset
+	p1 = p1.Add(incenter.Sub(p1).Scale(t))
+	p2 = p2.Add(incenter.Sub(p2).Scale(t))
+	p3 = p3.Add(incenter.Sub(p3).Scale(t))
+	return p1, p2, p3, shapeTriangle, offset
 }
 
 type skeletonOffset struct {
