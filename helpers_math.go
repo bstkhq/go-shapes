@@ -147,17 +147,18 @@ func toLinearFormABC[Float ~float32 | ~float64](ox, oy, fx, fy Float) (Float, Fl
 // We would apply cramer's rule to solve the system:
 // >> x = (b2*c1 - b1*c2)/(b2*a1 - b1*a2)
 // This function solves this system, but assuming c1 and c2 have
-// a negative sign (ax + by + c = 0).
-func shortCramer[Float ~float32 | ~float64](a1, b1, c1, a2, b2, c2 Float) (Float, Float) {
+// a negative sign (ax + by + c = 0). It returns false if the lines
+// are parallel.
+func shortCramer[Float ~float32 | ~float64](a1, b1, c1, a2, b2, c2 Float) (Float, Float, bool) {
 	xdiv := b2*a1 - b1*a2
 	if xdiv == 0 {
-		panic("parallel lines")
+		return 0, 0, false
 	}
 
 	// actual application of cramer's rule
 	x := (b2*-c1 - b1*-c2) / xdiv
 	y := (a2*c1 - a1*c2) / xdiv
-	return x, y
+	return x, y, true
 }
 
 // given a line equation in the form Ax + By + C = 0, it returns

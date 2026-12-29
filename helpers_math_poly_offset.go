@@ -175,28 +175,30 @@ func shrinkTriangle(p1, p2, p3 PointF32, area float32, offset float32) (PointF32
 	c1_23, c2_23, l23 := parallelsAtDist(a23, b23, c23, offset)
 	c1_31, c2_31, l31 := parallelsAtDist(a31, b31, c31, offset)
 
-	// handle collapse into point
 	perimeter := l12 + l23 + l31
 	if perimeter < 1e-6 {
 		return p1, PointF32{}, PointF32{}, shapePoint, 0
 	}
 	maxOffset := area / (0.5 * perimeter)
-	if offset >= maxOffset {
-		cx := (l23*p1.X + l31*p2.X + l12*p3.X) / perimeter
-		cy := (l23*p1.Y + l31*p2.Y + l12*p3.Y) / perimeter
-		return PtF32(cx, cy), PointF32{}, PointF32{}, shapePoint, maxOffset
+	if offset < maxOffset {
+		if a12*p3.X+b12*p3.Y+c12 > 0 { // fancy winding order test
+			c12, c23, c31 = c1_12, c1_23, c1_31
+		} else {
+			c12, c23, c31 = c2_12, c2_23, c2_31
+		}
+		x1, y1, ok1 := shortCramer(a31, b31, c31, a12, b12, c12)
+		x2, y2, ok2 := shortCramer(a12, b12, c12, a23, b23, c23)
+		x3, y3, ok3 := shortCramer(a23, b23, c23, a31, b31, c31)
+		if ok1 && ok2 && ok3 {
+			return PtF32(x1, y1), PtF32(x2, y2), PtF32(x3, y3), shapeTriangle, offset
+		}
 	}
 
-	// no collapse, finish calculations
-	if a12*p3.X+b12*p3.Y+c12 > 0 { // fancy winding order test
-		c12, c23, c31 = c1_12, c1_23, c1_31
-	} else {
-		c12, c23, c31 = c2_12, c2_23, c2_31
-	}
-	p1.X, p1.Y = shortCramer(a31, b31, c31, a12, b12, c12)
-	p2.X, p2.Y = shortCramer(a12, b12, c12, a23, b23, c23)
-	p3.X, p3.Y = shortCramer(a23, b23, c23, a31, b31, c31)
-	return p1, p2, p3, shapeTriangle, offset
+	// collapse into point, also if the points are so close to collinear that
+	// some edges are parallel
+	cx := (l23*p1.X + l31*p2.X + l12*p3.X) / perimeter
+	cy := (l23*p1.Y + l31*p2.Y + l12*p3.Y) / perimeter
+	return PtF32(cx, cy), PointF32{}, PointF32{}, shapePoint, maxOffset
 }
 
 type skeletonOffset struct {
