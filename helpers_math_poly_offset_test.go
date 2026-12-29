@@ -54,10 +54,11 @@ func TestOffsetQuad(t *testing.T) {
 	}
 }
 
-// TestOffsetQuadRandom checks random quads on a small integer grid, which
-// often gives axis-aligned, parallel and symmetric edges. every result vertex
-// must be at the reached inset from the quad's boundary, and the quad mirrored
-// on its diagonal must reach the same inset.
+// TestOffsetQuadRandom checks random quads on a small integer grid, which often
+// gives axis-aligned, parallel and symmetric edges, and corners on a straight
+// line or repeated. every result vertex must be at the reached inset from the
+// quad's boundary, and the quad mirrored on its diagonal must reach the same
+// inset.
 func TestOffsetQuadRandom(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 20000 {
@@ -67,8 +68,8 @@ func TestOffsetQuadRandom(t *testing.T) {
 			mirrored[i] = PtF32(quad[i].Y, quad[i].X)
 		}
 		quad, simple := canonicalizeQuadCW(quad)
-		if !simple || hasCollinearCorner(quad) {
-			continue // self-intersecting quads are handled elsewhere, collinear ones not yet
+		if !simple {
+			continue // self-intersecting quads are handled elsewhere
 		}
 		mirrored, _ = canonicalizeQuadCW(mirrored)
 		inset := float32(rng.IntN(80)) / 8
@@ -111,16 +112,6 @@ func sameQuadPoints(got, want []PointF32) bool {
 		}
 	}
 	return true
-}
-
-func hasCollinearCorner(quad [4]PointF32) bool {
-	for i := range 4 {
-		prev, next := quad[(i+3)&3], quad[(i+1)&3]
-		if quad[i].Sub(prev).cross(next.Sub(quad[i])) == 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func quadBoundaryDist(p PointF32, quad [4]PointF32) float32 {

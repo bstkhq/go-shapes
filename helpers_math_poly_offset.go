@@ -206,8 +206,9 @@ type skeletonOffset struct {
 }
 
 // firstQuadSkeletonOffset computes the distance for the first straight
-// skeleton edge collapse. check wikipedia or whatever for more details on
-// straight skeleton algorithms
+// skeleton edge collapse. quads with a corner between parallel edges are
+// already triangles, so they're reported as a triangle collapse at offset 0.
+// check wikipedia or whatever for more details on straight skeleton algorithms
 //
 // precondition: quad in the canonical form from [canonicalizeQuadCW], and
 // edges = quadNormalizedEdges(quad)
@@ -219,13 +220,20 @@ func firstQuadSkeletonOffset(quad [4]PointF32, edges [4]PointF32, maxOffset floa
 	bisectors[2] = edges[2].Sub(edges[1])
 	bisectors[3] = edges[3].Sub(edges[2])
 
+	// how much each corner turns: negative at a reflex corner, and about zero
+	// at a corner between parallel edges
+	var turns [4]float32
+	for i := range 4 {
+		turns[i] = edges[(i+3)&3].cross(edges[i])
+	}
+
 	// vertsCollapse needs all bisectors to point inwards, the direction
 	// vertices move while the quad shrinks. it ignores intersections behind
 	// vertexA, so a bisector pointing outwards would hide a real collapse. the
 	// bisector of a reflex vertex points outwards, so it must be flipped. a
 	// general quad would need this check at every vertex, but in canonical form
 	// only quad[2] can be reflex
-	if edges[1].cross(edges[2]) < 0 {
+	if turns[2] < 0 {
 		bisectors[2] = bisectors[2].Scale(-1)
 	}
 
@@ -262,6 +270,17 @@ func firstQuadSkeletonOffset(quad [4]PointF32, edges [4]PointF32, maxOffset floa
 		out.Points[0] = PointF32{X: quad[0].X + dir.X*minExt, Y: quad[0].Y + dir.Y*minExt}
 		out.Points[1] = PointF32{X: quad[0].X + dir.X*maxExt, Y: quad[0].Y + dir.Y*maxExt}
 		return out
+	}
+
+	// a corner between parallel edges (a straight corner, a spike or a
+	// repeated point) makes the quad a triangle, as if it had already
+	// collapsed. edges count as parallel with the tolerance bisectorSlide uses
+	for i, turn := range turns {
+		if abs(turn) < 1e-6 {
+			out.Shape = shapeTriangle
+			out.Points = [3]PointF32{quad[(i+1)&3], quad[(i+2)&3], quad[(i+3)&3]}
+			return out
+		}
 	}
 
 	// line collapse (technically it might also be a point, but line covers it
