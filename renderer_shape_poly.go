@@ -602,29 +602,43 @@ func (r *Renderer) StrokeTriangle(target *ebiten.Image, points [3]PointF32, thic
 //   - during rounding, both inner and outer, bounds could be tighter (but that
 //     would also affect coloring)
 func (r *Renderer) drawTriangle(target *ebiten.Image, points [3]PointF32, thickness, rounding float32, bounding, colorMode Flag) {
-	points, shape, rounding := preprocessTriangle(points, rounding)
+	// same clockwise order as preprocessTriangle, so the hull's vertex
+	// colors land on the same corners
+	if triangleSignedArea(points[0], points[1], points[2]) < 0 {
+		points[1], points[2] = points[2], points[1]
+	}
+	margin := max(thickness/2.0, 0) + max(rounding, 0)
+	zeroArea := triangleArea(points[0], points[1], points[2]) < 1e-6
+
+	// shrunk has the inner rounding applied, and rounding becomes the outer
+	// rounding left to draw around it (careful: it can be negative)
+	shrunk, shape, rounding := preprocessTriangle(points, rounding)
 	if shape == shapePoint {
-		points[1], points[2] = points[0], points[0]
+		shrunk[1], shrunk[2] = shrunk[0], shrunk[0]
 		rounding, thickness = cleanStrokeRadiusThickness(rounding, thickness)
 		if rounding+thickness <= 0 {
 			return
 		}
 	}
 
-	minX, maxX := min(points[0].X, points[1].X, points[2].X), max(points[0].X, points[1].X, points[2].X)
-	minY, maxY := min(points[0].Y, points[1].Y, points[2].Y), max(points[0].Y, points[1].Y, points[2].Y)
-	margin := max(thickness/2.0, 0) + max(rounding, 0)
-	if bounding == AABB {
-		r.setDstRectCoords(minX-margin, minY-margin, maxX+margin, maxY+margin)
-		r.finishDrawTriangle(target, points, rounding, thickness)
+	// box around the drawn shape, for AABB bounds and ColorAABB colors
+	boxMargin := max(thickness/2.0, 0) + max(rounding, 0) // rounding depends on preprocessTriangle
+	minX := min(shrunk[0].X, shrunk[1].X, shrunk[2].X) - boxMargin
+	maxX := max(shrunk[0].X, shrunk[1].X, shrunk[2].X) + boxMargin
+	minY := min(shrunk[0].Y, shrunk[1].Y, shrunk[2].Y) - boxMargin
+	maxY := max(shrunk[0].Y, shrunk[1].Y, shrunk[2].Y) + boxMargin
+
+	if bounding == AABB || zeroArea {
+		r.setDstRectCoords(minX, minY, maxX, maxY)
+		r.finishDrawTriangle(target, shrunk, rounding, thickness)
 	} else { // assume Hull
 		memo := r.memorizeColors()
 		r.applyTriangleHull(points, margin, memo)
 
 		if colorMode == ColorAABB && !r.singleClr {
-			r.applyQuadColors(minX-margin, minY-margin, maxX+margin, maxY+margin, memo)
+			r.applyQuadColors(minX, minY, maxX, maxY, memo)
 		}
-		r.finishDrawTriangle(target, points, rounding, thickness)
+		r.finishDrawTriangle(target, shrunk, rounding, thickness)
 		r.vertices = r.vertices[:4]
 		r.restoreIndices()
 		r.restoreColors(memo)
