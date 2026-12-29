@@ -608,7 +608,7 @@ func (r *Renderer) drawTriangle(target *ebiten.Image, points [3]PointF32, thickn
 		points[1], points[2] = points[2], points[1]
 	}
 	margin := max(thickness/2.0, 0) + max(rounding, 0)
-	zeroArea := triangleArea(points[0], points[1], points[2]) < 1e-6
+	isPoint := points[0] == points[1] && points[0] == points[2]
 
 	// shrunk has the inner rounding applied, and rounding becomes the outer
 	// rounding left to draw around it (careful: it can be negative)
@@ -628,7 +628,7 @@ func (r *Renderer) drawTriangle(target *ebiten.Image, points [3]PointF32, thickn
 	minY := min(shrunk[0].Y, shrunk[1].Y, shrunk[2].Y) - boxMargin
 	maxY := max(shrunk[0].Y, shrunk[1].Y, shrunk[2].Y) + boxMargin
 
-	if bounding == AABB || zeroArea {
+	if bounding == AABB || isPoint { // points have no hull
 		r.setDstRectCoords(minX, minY, maxX, maxY)
 		r.finishDrawTriangle(target, shrunk, rounding, thickness)
 	} else { // assume Hull
@@ -687,6 +687,7 @@ func (r *Renderer) applyTriangleHull(triangle [3]PointF32, rounding float32, mem
 	r.vertices = r.vertices[:0]
 	r.indices = r.indices[:0]
 
+	triangle = raiseFlatTriangle(triangle)
 	edge01 := triangle[1].Sub(triangle[0]).Normalize()
 	edge12 := triangle[2].Sub(triangle[1]).Normalize()
 	edge20 := triangle[0].Sub(triangle[2]).Normalize()
@@ -744,6 +745,36 @@ func (r *Renderer) applyTriangleHull(triangle [3]PointF32, rounding float32, mem
 	}
 }
 
+// raiseFlatTriangle gives flat (or almost flat) triangles a tiny height, only
+// to build their hull. the hull is made by sliding the corners along their
+// bisectors, which doesn't work if the triangle is flat.
+//
+// flat triangles could have their own hull, but this version is more stable
+// for vertex colors
+//
+// precondition: the triangle must be in CW order
+func raiseFlatTriangle(triangle [3]PointF32) [3]PointF32 {
+	var longest int
+	var length float32
+	for i := range 3 {
+		if l := triangle[(i+1)%3].Sub(triangle[i]).Length(); l > length {
+			longest, length = i, l
+		}
+	}
+	if length == 0 {
+		return triangle // all points are equal
+	}
+
+	a, b, opposite := triangle[longest], triangle[(longest+1)%3], (longest+2)%3
+	height := 2 * triangleArea(a, b, triangle[opposite]) / length
+	minHeight := max(0.01, length*1e-3)
+	if height < minHeight {
+		outwards := b.Sub(a).yDownNormal().Scale(1 / length)
+		triangle[opposite] = triangle[opposite].Sub(outwards.Scale(minHeight - height))
+	}
+	return triangle
+}
+
 // preprocessTriangle handles inner rounding, shrinking the geometry and
 // converting to outer rounding while also handling collapse cases. notice
 // that outer rounding can still be negative, as thickness might have to
@@ -757,12 +788,7 @@ func preprocessTriangle(points [3]PointF32, rounding float32) ([3]PointF32, shap
 		points[1], points[2] = points[2], points[1]
 		area = -area
 	}
-	if area < 1e-6 {
-		midpoint := points[0].Add(points[1]).Add(points[2]).Scale(1.0 / 3.0)
-		return [3]PointF32{midpoint}, shapePoint, rounding // notice: rounding result can be negative
-	}
-
-	if rounding > 0 {
+	if rounding >= 0 {
 		return points, shapeTriangle, rounding
 	}
 
