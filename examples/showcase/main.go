@@ -35,6 +35,7 @@ var (
 	ColorHoverBorder = [2][4]float32{{0.5, 0.5, 0.5, 0.5}, {0.5, 0.45, 0.5, 0.5}}      // top, bottom
 	ColorMuted       = [4]float32{0.333, 0.333, 0.333, 0.333}                          // translucent white
 	ColorMutedText   = [4]float32{0.5, 0.5, 0.5, 0.5}                                  // translucent white
+	ColorWarning     = [4]float32{1.0, 0.25, 0.25, 1.0}
 )
 
 func main() {
@@ -67,7 +68,7 @@ func NewShowcase() *Showcase {
 		Renderer: shapes.NewRenderer(),
 		Pages: []Page{
 			pageShapesPoly(),
-			// pageShapesCirc(),
+			pageShapesCirc(),
 			// pageBlurAndGlows(),
 			// pageColor(),
 			// pageProjectAndWarp(),
@@ -77,7 +78,13 @@ func NewShowcase() *Showcase {
 		},
 	}
 	show.nav = newNav(false)
-	show.Renderer.Warnings.SetHandler(shapes.NewWarningLogOnceHandler())
+	logOnce := shapes.NewWarningLogOnceHandler()
+	show.Renderer.Warnings.SetHandler(func(warning shapes.Warning, value any, alreadySeen bool) {
+		if warning == shapes.WarnSelfIntersectingQuad {
+			SelfIntersectingQuad = true
+		}
+		logOnce(warning, value, alreadySeen)
+	})
 	show.Reset()
 	return &show
 }
@@ -97,6 +104,9 @@ func (s *Showcase) Reset() {
 		s.Pages[i].Reset()
 	}
 }
+
+// helper for FillQuadSoft and the custom warning handle
+var SelfIntersectingQuad bool
 
 var Oscs [3]float64 // used by all params, 0...2*math.Pi
 var ColorOptions = NewOptions("", false, "Theme", "White", "Alpha", "Pastel", "Vivid", "Fresh", "Dusk").AtOptions("Theme")
