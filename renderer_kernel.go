@@ -196,16 +196,14 @@ func (r *Renderer) applyKernel(target *ebiten.Image, mask *ebiten.Image, ox, oy 
 }
 
 func (r *Renderer) applyKernelDirect(target, mask *ebiten.Image, ox, oy float32, opts KernelOptions, invokeShader func(horzTarget *ebiten.Image), neutralIntensity bool, blend *ebiten.Blend) {
-	horzKernelLen := opts.HorzKernel.Size()
-	ceilHRadius := float32(horzKernelLen)
+	ceilHRadius := float32(opts.HorzKernel.Radius())
 	ox32, oy32, w32, h32 := rectOriginSizeF32(mask.Bounds())
-	w32 += float32(horzKernelLen + horzKernelLen)
+	w32 += ceilHRadius + ceilHRadius
 	tmp, _ := r.getTemp(0, int(w32), int(h32), opts.clearOffscreen)
 	preBlend := r.opts.Blend
 
 	// apply horz kern shader
 	r.setDstRectCoords(0, 0, w32, h32)
-	//ox32, oy32 = 0.0, 0.0
 	sx := ox32 - ceilHRadius
 	r.setSrcRectCoords(sx, oy32, sx+w32, oy32+h32)
 	r.opts.Blend = ebiten.BlendCopy

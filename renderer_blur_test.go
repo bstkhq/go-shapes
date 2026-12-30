@@ -14,26 +14,56 @@ import (
 // must give the same result as a top-bottom one, transposed.
 func TestBlurGradientSymmetry(t *testing.T) {
 	const Pad = 34
+	rgb := [3]float32{0.9, 0.8, 0.9}
 	left, right := [4]float32{1, 0, 0, 1}, [4]float32{0, 0.1, 0.4, 0.5}
 	light, dark := color.RGBA{230, 210, 220, 255}, color.RGBA{50, 30, 40, 255}
 
-	ops := []struct {
+	type symmetryOp struct {
 		name             string
 		mask, background color.RGBA
+		radiuses         [][2]float32
 		draw             func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32)
-	}{
-		{"Blur2", light, dark, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
+	}
+	radiuses := [][2]float32{{16, 16}, {32, 5}, {5, 32}, {16, 0}, {0, 16}}
+	ops := []symmetryOp{
+		{"Blur2", light, dark, radiuses, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
 			r.Blur2(target, mask, Pad, Pad, horzRadius, vertRadius)
 		}},
-		{"Glow2", light, dark, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
+		{"Glow2", light, dark, radiuses, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
 			r.Glow2(target, mask, Pad, Pad, horzRadius, vertRadius, 0.4, 0.7)
 		}},
-		{"GlowDark2", dark, light, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
+		{"GlowDark2", dark, light, radiuses, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
 			r.GlowDark2(target, mask, Pad, Pad, horzRadius, vertRadius, 0.7, 0.4)
 		}},
-		{"GlowColor2", light, dark, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
-			r.GlowColor2(target, mask, Pad, Pad, horzRadius, vertRadius, [3]float32{0.9, 0.8, 0.9}, 0.4, 0.7)
+		{"GlowColor2", light, dark, radiuses, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
+			r.GlowColor2(target, mask, Pad, Pad, horzRadius, vertRadius, rgb, 0.4, 0.7)
 		}},
+	}
+
+	// kernel versions, with and without downscaling
+	kernelRadiuses := [][2]float32{{7, 7}, {7, 2}, {2, 7}}
+	for _, downscaling := range []Downscaling{DownscaleNone, DownscaleX4} {
+		kernel := func(horzRadius, vertRadius float32) KernelOptions {
+			opts := KernelOpts(downscaling, GaussK3)
+			opts.HorzKernel = GaussK3 + GaussKernel(horzRadius-1)
+			opts.VertKernel = GaussK3 + GaussKernel(vertRadius-1)
+			return opts
+		}
+		suffix := fmt.Sprintf(" x%d", downscaling.Factor())
+		ops = append(ops,
+			symmetryOp{"BlurK" + suffix, light, dark, kernelRadiuses, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
+				r.BlurK(target, mask, Pad, Pad, kernel(horzRadius, vertRadius))
+			}},
+			symmetryOp{"GlowK" + suffix, light, dark, kernelRadiuses, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
+				r.GlowK(target, mask, Pad, Pad, 0.4, 0.7, kernel(horzRadius, vertRadius))
+			}},
+			symmetryOp{"GlowDarkK" + suffix, dark, light, kernelRadiuses, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
+				r.GlowDarkK(target, mask, Pad, Pad, 0.7, 0.4, kernel(horzRadius, vertRadius))
+			}},
+			symmetryOp{"GlowColorK" + suffix, light, dark, kernelRadiuses, func(r *Renderer, target, mask *ebiten.Image, horzRadius, vertRadius float32) {
+				r.GlowColorK(target, mask, Pad, Pad, rgb, 0.4, 0.7, kernel(horzRadius, vertRadius))
+			}},
+		)
 	}
 
 	// both passes round to 8 bits, in a different order for each axis
@@ -56,8 +86,8 @@ func TestBlurGradientSymmetry(t *testing.T) {
 			}
 
 			for _, tint := range []float32{0, 0.5, 1} {
-				for _, radiuses := range [][2]float32{{16, 16}, {32, 5}, {5, 32}, {16, 0}, {0, 16}} {
-					along, across := radiuses[0], radiuses[1]
+				for _, pair := range op.radiuses {
+					along, across := pair[0], pair[1]
 					horz := render([4][4]float32{left, right, right, left}, tint, along, across)
 					vert := render([4][4]float32{left, left, right, right}, tint, across, along)
 					label := fmt.Sprintf("%s, tint %g, radiuses %g and %g", op.name, tint, along, across)

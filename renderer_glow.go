@@ -34,7 +34,8 @@ func (r *Renderer) glowDir(shader *ebiten.Shader, target *ebiten.Image, mask *eb
 // reference, 0.4 to 0.7 is typically a good starting range.
 //
 // Unlike blurs, glows require you to draw the original image first, and then
-// apply the glow effect on top. Glow is always applied with source over blend.
+// apply the glow effect on top. Glow is always applied with
+// [ebiten.BlendLighter], ignoring the renderer's blend.
 //
 // This operation is affected by [Renderer.Tint], but the renderer's current
 // alpha is always applied as an effect intensity factor even if the tint is 0.
@@ -107,7 +108,8 @@ func (r *Renderer) GlowK(target *ebiten.Image, mask *ebiten.Image, ox, oy float3
 //
 // This operation is affected by [Renderer.Tint], but the renderer's current
 // alpha is always applied as an effect intensity factor even if the tint is 0.
-// The effect is always applied with 'source over' blend.
+// The effect is always applied with [BlendMultiply], ignoring the renderer's
+// blend.
 //
 // This function uses internal offscreen #0. Target and mask can be on the same
 // image.
@@ -175,7 +177,8 @@ func (r *Renderer) GlowDarkK(target *ebiten.Image, mask *ebiten.Image, ox, oy, t
 //
 // This operation is affected by [Renderer.Tint], but the renderer's current
 // alpha is always applied as an effect intensity factor even if the tint is 0.
-// The effect is always applied with 'source over' blend.
+// The effect is always applied with [ebiten.BlendLighter], ignoring the
+// renderer's blend.
 //
 // This function uses internal offscreen #0. Target and mask can be on the same
 // image.
