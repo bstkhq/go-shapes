@@ -20,7 +20,7 @@ func (r *Renderer) NewFilledCircle(radius float64) *ebiten.Image {
 }
 
 // FillCircle draws a filled circle. Radius can't be negative. See also
-// [Renderer.StrokeCircle](), [Renderer.FillCircSector]().
+// [Renderer.StrokeCircle](), [Renderer.FillRadialSector]().
 //
 // Supported flags: [Hull], [ColorIntrinsic]. Using a hull reduces the
 // ineffective pixels from ~20% to ~5%. ColorIntrinsic can only be used
@@ -398,134 +398,63 @@ func (r *Renderer) StrokeArc(target *ebiten.Image, cx, cy, radius, startRads, en
 	}
 }
 
-func (r *Renderer) fillCircularSector(target *ebiten.Image, cx, cy float32, radius, startRads, endRads, rounding float64) {
-	if rounding >= 0 {
-		panic("unimplemented")
-	}
-	centralAngle := uradsDeltaCW(startRads, endRads)
-	halfCtrAngle := centralAngle * 0.5
-	centerDir := uradsAddCW(startRads, halfCtrAngle)
-	halfCtrAngleSin, halfCtrAngleCos := math.Sincos(halfCtrAngle)
-	centerDirSin, centerDirCos := math.Sincos(centerDir)
+// RadialSectorOptions are used for [Renderer.FillRadialSector]().
+// See [PieOpts]() and [RingOpts]() for common shape options.
+type RadialSectorOptions struct {
+	// Use InRadius = 0 for pie shapes (circular sectors), and InRadius > 0 for
+	// rings (annular sectors).
+	InRadius, OutRadius float32
 
-	r.innerRoundingFillCircularSector(target, cx, cy, startRads, endRads, radius, centerDirSin, centerDirCos, halfCtrAngleSin, halfCtrAngleCos, -rounding)
+	// Consider [RadsSpan]() if you need to derive StartRads and EndRads from a
+	// central direction.
+	//
+	// See [RadsRight] constants for angle conventions and docs.
+	StartRads, EndRads float64
+
+	// SideInset moves the two straight sides of the sector inwards by the given
+	// distance. It can't be negative, and it has no effect on full circles.
+	SideInset float32
+
+	// Rounding can be positive for outwards rounding, or negative for inwards
+	// rounding. Notice that inwards rounding requires non-trivial CPU
+	// precalculations and uses different shaders from outwards or no rounding.
+	Rounding float32
 }
 
-func (r *Renderer) innerRoundingFillCircularSector(target *ebiten.Image, cx, cy float32, startRads, endRads, radius, centerDirSin, centerDirCos, halfCtrAngleSin, halfCtrAngleCos, rounding float64) {
-	if rounding <= 0 {
-		panic("rounding <= 0")
-	}
-
-	nearCircDist := rounding / halfCtrAngleSin
-	if nearCircDist+rounding >= radius {
-		pointRadius := radius - nearCircDist // rounding - (nearCircDist + rounding - radius)
-		if pointRadius > 0 {
-			pointDist := radius - (rounding+pointRadius)*0.5
-			pcx, pcy := centerDirCos*pointDist, centerDirSin*pointDist
-			r.FillCircle(target, cx+float32(pcx), cy+float32(pcy), float32(pointRadius))
-		}
-		return
-	}
-
-	distToFarCircTangent := math.Sqrt(radius*radius - 2*radius*rounding) // derived from d^2 + rounding^2 = (radius - rounding)^2
-	farCenterX := distToFarCircTangent*halfCtrAngleCos + rounding*halfCtrAngleSin
-	farCenterY := distToFarCircTangent*halfCtrAngleSin - rounding*halfCtrAngleCos
-
-	nearDist := float32(math.Sqrt(nearCircDist*nearCircDist - rounding*rounding))
-	r.opts.Uniforms["TangentDists"] = [2]float32{float32(nearDist), float32(distToFarCircTangent)}
-	r.opts.Uniforms["NearCircDist"] = float32(nearCircDist)
-	r.opts.Uniforms["OutRadius"] = float32(radius)
-	r.opts.Uniforms["FarCircCenter"] = [2]float32{float32(farCenterX), float32(farCenterY)}
-
-	minX, minY, maxX, maxY := circularSectorBounds(cx, cy, float32(radius), startRads, endRads)
-	r.setDstRectCoords(minX, minY, maxX, maxY)
-	r.setSrcOffsetsRotated(cx, cy, -math.Atan2(centerDirSin, centerDirCos))
-	r.setFlatCustomVAs01(float32(halfCtrAngleSin*(1.0/max(halfCtrAngleCos, 0.0001))), float32(rounding))
-
-	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderCircularSectorInner.Load(), &r.opts)
-	clear(r.opts.Uniforms)
+// PieOpts creates [RadialSectorOptions] for a slice of a circle.
+func PieOpts(radius float32, startRads, endRads float64) RadialSectorOptions {
+	return RingOpts(0, radius, startRads, endRads)
 }
 
-// fillRadialWedge draws a circular sector/annulus with the contact points at the inner
-// and outer radius being controlled by inAperture and outAperture, which must be in
-// [0..2*Pi]. inner rounding is not implemented because of analytical geometry skill
-// issue with the many edge cases.
-func (r *Renderer) fillRadialWedge(target *ebiten.Image, cx, cy, inRadius, outRadius, centerDir, inAperture, outAperture, rounding float64) {
-	inRadius = warnZeroNegativeValue(r, inRadius)
-	outRadius = warnZeroNegativeValue(r, outRadius)
-	if inRadius == outRadius && rounding <= 0 {
-		return
+// RingOpts creates [RadialSectorOptions] for a slice of a ring.
+func RingOpts(inRadius, outRadius float32, startRads, endRads float64) RadialSectorOptions {
+	return RadialSectorOptions{
+		InRadius:  inRadius,
+		OutRadius: outRadius,
+		StartRads: startRads,
+		EndRads:   endRads,
 	}
-	if inRadius > outRadius {
-		r.Warnings.report(WarnInconsistentRangeOpSkipped, [2]float64{inRadius, outRadius})
-		return
-	}
-	if inAperture > 2*math.Pi || inAperture < 0.0 {
-		r.Warnings.report(WarnInvalidApertureClamped, inAperture)
-		inAperture = clamp(inAperture, 0.0, 2.0*math.Pi)
-	}
-	if outAperture > 2*math.Pi || outAperture < 0.0 {
-		r.Warnings.report(WarnInvalidRateClamped, outAperture)
-		outAperture = clamp(outAperture, 0.0, 2.0*math.Pi)
-	}
-
-	// compute in and out radius points relative to centerDir = 0 (right)
-	inSin, inCos := math.Sincos(inAperture / 2.0)
-	outSin, outCos := math.Sincos(outAperture / 2.0)
-	inX, inY := inCos*inRadius, inSin*inRadius
-	outX, outY := outCos*outRadius, outSin*outRadius
-
-	// perform line-circle intersection to clamp the in point to the
-	// nearest side of the outer point (within the in circle)
-	inX, inY = lineCircIntersect(inRadius, inX, inY, outX, outY)
-
-	centerDirSin, centerDirCos := math.Sincos(centerDir)
-	r.innerFillRadialWedge(target, cx, cy, inRadius, outRadius, centerDir, centerDirSin, centerDirCos, inX, inY, outX, outY, rounding)
 }
 
-// precondition: inX, inY, outX and outY given relative to centerDir = 0 (right), distances match inRadius and outRadius
-func (r *Renderer) innerFillRadialWedge(target *ebiten.Image, cx, cy, inRadius, outRadius, centerDir, centerDirSin, centerDirCos, inX, inY, outX, outY, rounding float64) {
-	minX, minY, maxX, maxY := radialWedgeBounds(cx, cy, outRadius, inX, inY, outX, outY, centerDir, centerDirSin, centerDirCos)
-	margin := float32(rounding)
-	minX -= margin
-	maxX += margin
-	minY -= margin
-	maxY += margin
-
-	r.setDstRectCoords(float32(minX), float32(minY), float32(maxX), float32(maxY))
-	r.opts.Uniforms["Radiuses"] = [2]float32{float32(inRadius), float32(outRadius)}
-	r.opts.Uniforms["InPoint"] = [2]float32{float32(inX), float32(inY)}
-	r.opts.Uniforms["OutPoint"] = [2]float32{float32(outX), float32(outY)}
-
-	r.setSrcOffsetsRotated(float32(cx), float32(cy), -centerDir)
-	r.setFlatCustomVAs01(float32(rounding), 0)
-	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderRadialSectorSegment.Load(), &r.opts)
-	clear(r.opts.Uniforms)
+// Rounded returns a copy of the options with the given Rounding.
+func (opts RadialSectorOptions) Rounded(rounding float32) RadialSectorOptions {
+	opts.Rounding = rounding
+	return opts
 }
 
-// FillRadialSector draws a smooth radial sector.
-//   - Use inRadius = 0 for pie shapes (circular sectors).
-//   - Use inRadius > 0 for rings (annular sectors).
+// FillRadialSector draws a smooth slice of a circle or ring:
 //
-// Rounding can be positive for outwards rounding, or negative for inwards
-// rounding. Notice that inwards rounding requires non-trivial CPU
-// precalculations and different shaders from outwards or no rounding.
-//
-// Consider [RadsSpan]() if you need to derive (startRads, endRads) from a
-// central direction.
-//
-// See [RadsRight] constants for angle conventions and docs.
-func (r *Renderer) FillRadialSector(target *ebiten.Image, cx, cy, inRadius, outRadius float32, startRads, endRads float64, rounding float32) {
+//	r.FillRadialSector(target, cx, cy, shapes.PieOpts(radius, startRads, endRads))
+func (r *Renderer) FillRadialSector(target *ebiten.Image, cx, cy float32, opts RadialSectorOptions) {
+	inRadius, outRadius := opts.InRadius, opts.OutRadius
+	startRads, endRads, rounding := opts.StartRads, opts.EndRads, opts.Rounding
 	if inRadius >= outRadius || outRadius < 0 || startRads == endRads {
 		return // skip empty draws
 	}
 	inRadius = warnZeroNegativeValue(r, inRadius)
 	outRadius = warnZeroNegativeValue(r, outRadius)
+	sideInset := warnZeroNegativeValue(r, opts.SideInset)
 	if inRadius == outRadius {
-		return
-	}
-	if inRadius > outRadius {
-		r.Warnings.report(WarnInconsistentRangeOpSkipped, [2]float32{inRadius, outRadius})
 		return
 	}
 
@@ -546,26 +475,52 @@ func (r *Renderer) FillRadialSector(target *ebiten.Image, cx, cy, inRadius, outR
 	}
 
 	startRads, endRads = normURads(startRads), normURads(endRads)
-	r.internalFillRadialSector(target, cx, cy, inRadius, outRadius, startRads, endRads, rounding)
+	r.internalFillRadialSector(target, cx, cy, inRadius, outRadius, startRads, endRads, sideInset, rounding)
+}
+
+// sectorAngles is a helper for FillRadialSector and related operations. it
+// computes the sines and cosines they need only once.
+type sectorAngles struct {
+	startRads, endRads              float64
+	centerDir, centerSin, centerCos float64 // direction of the middle of the sector
+	halfAperture, halfSin, halfCos  float64
+}
+
+func newSectorAngles(startRads, endRads float64) sectorAngles {
+	halfAperture := uradsDeltaCW(startRads, endRads) * 0.5
+	centerDir := uradsAddCW(startRads, halfAperture)
+	angles := sectorAngles{startRads: startRads, endRads: endRads, centerDir: centerDir, halfAperture: halfAperture}
+	angles.centerSin, angles.centerCos = math.Sincos(centerDir)
+	angles.halfSin, angles.halfCos = math.Sincos(halfAperture)
+	return angles
 }
 
 // precondition: angles are normalized to [0, 2*pi)
-func (r *Renderer) internalFillRadialSector(target *ebiten.Image, cx, cy, inRadius, outRadius float32, startRads, endRads float64, rounding float32) {
+func (r *Renderer) internalFillRadialSector(target *ebiten.Image, cx, cy, inRadius, outRadius float32, startRads, endRads float64, sideInset, rounding float32) {
+	angles := newSectorAngles(startRads, endRads)
+	if sideInset > 0 && angles.halfAperture >= math.Pi/2 {
+		// the sides end at the center, so past 180º their inset also leaves
+		// a round hole around it
+		inRadius = max(inRadius, sideInset)
+		if inRadius >= outRadius {
+			return
+		}
+	}
+
 	if rounding < 0 {
 		// the circular sector path assumes a convex center corner. wider pies
 		// go through the annular path, which keeps their center sharp
-		if inRadius == 0 && uradsDeltaCW(startRads, endRads) <= math.Pi {
-			r.fillCircularSector(target, cx, cy, float64(outRadius), startRads, endRads, float64(rounding))
+		if inRadius == 0 && angles.halfAperture <= math.Pi/2 {
+			r.innerRoundingFillCircularSector(target, cx, cy, float64(outRadius), angles, float64(sideInset), float64(-rounding))
 		} else {
-			r.innerRoundingFillAnnularSector(target, float64(cx), float64(cy), float64(inRadius), float64(outRadius), startRads, endRads, float64(-rounding))
+			r.innerRoundingFillAnnularSector(target, float64(cx), float64(cy), float64(inRadius), float64(outRadius), angles, float64(sideInset), float64(-rounding))
 		}
 		return
 	}
-
-	centralAngle := uradsDeltaCW(startRads, endRads)
-	halfCtrAngle := centralAngle * 0.5
-	centerDir := uradsAddCW(startRads, halfCtrAngle)
-	halfCtrAngleSin, halfCtrAngleCos := math.Sincos(halfCtrAngle)
+	if sideInset > 0 {
+		r.fillInsetRadialSector(target, float64(cx), float64(cy), float64(inRadius), float64(outRadius), angles, float64(sideInset), float64(rounding))
+		return
+	}
 
 	pieMinX, pieMinY, pieMaxX, pieMaxY := radialSectorBounds(cx, cy, inRadius, outRadius, startRads, endRads)
 	if rounding > 0 {
@@ -576,10 +531,10 @@ func (r *Renderer) internalFillRadialSector(target *ebiten.Image, cx, cy, inRadi
 	}
 
 	r.setDstRectCoords(float32(pieMinX), float32(pieMinY), float32(pieMaxX), float32(pieMaxY))
-	r.opts.Uniforms["WedgeNormal"] = [2]float32{float32(halfCtrAngleSin), float32(halfCtrAngleCos)}
+	r.opts.Uniforms["WedgeNormal"] = [2]float32{float32(angles.halfSin), float32(angles.halfCos)}
 	r.opts.Uniforms["InRadius"] = inRadius
 	r.opts.Uniforms["Rounding"] = rounding
-	r.setSrcOffsetsRotated(cx, cy, -centerDir)
+	r.setSrcOffsetsRotated(cx, cy, -angles.centerDir)
 	r.setFlatCustomVAs01(outRadius, 0)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderRadialSector.Load(), &r.opts)
 	clear(r.opts.Uniforms)
@@ -591,7 +546,7 @@ func (r *Renderer) internalFillRadialSector(target *ebiten.Image, cx, cy, inRadi
 // that smaller sector is then drawn with outwards rounding.
 //
 // precondition: rounding must be > 0.
-func (r *Renderer) innerRoundingFillAnnularSector(target *ebiten.Image, cx, cy, inRadius, outRadius, startRads, endRads, rounding float64) {
+func (r *Renderer) innerRoundingFillAnnularSector(target *ebiten.Image, cx, cy, inRadius, outRadius float64, angles sectorAngles, sideInset, rounding float64) {
 	if rounding <= 0 {
 		panic("rounding <= 0")
 	}
@@ -618,42 +573,108 @@ func (r *Renderer) innerRoundingFillAnnularSector(target *ebiten.Image, cx, cy, 
 	// the straight sides move in by the rounding, like the radii. their limit
 	// is set by the radii, though: past half the thickness, the shrunk arcs
 	// meet and the arc only fades out. we stop the straight sides there.
-	sideInset := min(rounding, (outRadius-inRadius)/2)
+	shrunkInset := sideInset + min(rounding, (outRadius-inRadius)/2)
 
-	centralAngle := uradsDeltaCW(startRads, endRads)
-	halfCtrAngle := centralAngle * 0.5
-	centerDir := uradsAddCW(startRads, halfCtrAngle)
-	halfCtrAngleSin, halfCtrAngleCos := math.Sincos(halfCtrAngle)
-	// offset along centerDir from the original sector to the smaller one
-	dirOffset := sideInset / halfCtrAngleSin
-	cds, cdc := math.Sincos(centerDir)
+	// below 180º, once the point where the smaller sector's sides meet passes
+	// the shrunk inner arc, the arc no longer cuts it and we have a pie
+	if shrunkInset/angles.halfSin >= shrunkIn && angles.halfAperture < math.Pi/2 {
+		r.innerRoundingFillCircularSector(target, float32(cx), float32(cy), outRadius, angles, sideInset, rounding)
+		return
+	}
+	r.fillInsetRadialSector(target, cx, cy, shrunkIn, shrunkOut, angles, shrunkInset, rounding-arcCollapse)
+}
 
-	// below 180º, once the smaller sector's center passes the shrunk inner arc,
-	// the inner arc no longer cuts it and the shape becomes a pie
-	if dirOffset >= shrunkIn && halfCtrAngle < math.Pi/2 {
-		r.innerRoundingFillCircularSector(target, float32(cx), float32(cy), startRads, endRads, outRadius, cds, cdc, halfCtrAngleSin, halfCtrAngleCos, rounding)
+func (r *Renderer) innerRoundingFillCircularSector(target *ebiten.Image, cx, cy float32, radius float64, angles sectorAngles, sideInset, rounding float64) {
+	if rounding <= 0 {
+		panic("rounding <= 0")
+	}
+
+	nearCircDist := (sideInset + rounding) / angles.halfSin
+	if nearCircDist+rounding >= radius {
+		pointRadius := radius - nearCircDist // rounding - (nearCircDist + rounding - radius)
+		if pointRadius > 0 {
+			pointDist := radius - (rounding+pointRadius)*0.5
+			pcx, pcy := angles.centerCos*pointDist, angles.centerSin*pointDist
+			r.FillCircle(target, cx+float32(pcx), cy+float32(pcy), float32(pointRadius))
+		}
+		return
+	}
+	if sideInset > 0 {
+		// same idea as in innerRoundingFillAnnularSector
+		r.fillInsetRadialSector(target, float64(cx), float64(cy), 0, radius-rounding, angles, sideInset+rounding, rounding)
 		return
 	}
 
-	// sideCut finds where the smaller sector's straight side meets one of its
-	// arcs: its inner corner (relInCut) for shrunkIn, or its outer corner
-	// (relOutCut) for shrunkOut. the result is computed as if the sector were
-	// centered at (0, 0) and pointed right, and innerFillRadialWedge moves and
-	// rotates it into place.
-	sideCut := func(radius float64) [2]float64 {
+	distToFarCircTangent := math.Sqrt(radius*radius - 2*radius*rounding) // derived from d^2 + rounding^2 = (radius - rounding)^2
+	farCenterX := distToFarCircTangent*angles.halfCos + rounding*angles.halfSin
+	farCenterY := distToFarCircTangent*angles.halfSin - rounding*angles.halfCos
+
+	nearDist := float32(math.Sqrt(nearCircDist*nearCircDist - rounding*rounding))
+	r.opts.Uniforms["TangentDists"] = [2]float32{float32(nearDist), float32(distToFarCircTangent)}
+	r.opts.Uniforms["NearCircDist"] = float32(nearCircDist)
+	r.opts.Uniforms["OutRadius"] = float32(radius)
+	r.opts.Uniforms["FarCircCenter"] = [2]float32{float32(farCenterX), float32(farCenterY)}
+
+	minX, minY, maxX, maxY := circularSectorBounds(cx, cy, float32(radius), angles.startRads, angles.endRads)
+	r.setDstRectCoords(minX, minY, maxX, maxY)
+	r.setSrcOffsetsRotated(cx, cy, -math.Atan2(angles.centerSin, angles.centerCos))
+	r.setFlatCustomVAs01(float32(angles.halfSin*(1.0/max(angles.halfCos, 0.0001))), float32(rounding))
+
+	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderCircularSectorInner.Load(), &r.opts)
+	clear(r.opts.Uniforms)
+}
+
+// fillInsetRadialSector draws a sector with its straight sides moved in by
+// sideInset, and outwards rounding. past 180º, sideInset must be <= inRadius.
+func (r *Renderer) fillInsetRadialSector(target *ebiten.Image, cx, cy, inRadius, outRadius float64, angles sectorAngles, sideInset, rounding float64) {
+	// corner finds where a straight side meets the arc of the given radius. the
+	// result is computed as if the sector were centered at (0, 0) and pointed
+	// right, and fillRadialWedge moves and rotates it into place.
+	corner := func(radius float64) (x, y float64) {
 		// the perpendicular from the center to the side is sideInset long, so
 		// the corner is sqrt(radius² - sideInset²) further along the side from
-		// where the perpendicular meets it. max(0) absorbs float errors in
-		// collapsed pies, where sideInset reaches the radius exactly
+		// where the perpendicular meets it. max(0) absorbs float errors when
+		// sideInset reaches the radius exactly
 		along := math.Sqrt(max(0, radius*radius-sideInset*sideInset))
-		return [2]float64{
-			sideInset*halfCtrAngleSin + along*halfCtrAngleCos,
-			along*halfCtrAngleSin - sideInset*halfCtrAngleCos,
-		}
+		x = sideInset*angles.halfSin + along*angles.halfCos
+		y = along*angles.halfSin - sideInset*angles.halfCos
+		return x, y
 	}
 
-	relInCut, relOutCut := sideCut(shrunkIn), sideCut(shrunkOut)
-	r.innerFillRadialWedge(target, cx, cy, shrunkIn, shrunkOut, centerDir, cds, cdc, relInCut[0], relInCut[1], relOutCut[0], relOutCut[1], rounding-arcCollapse)
+	inX, inY := corner(inRadius)
+	if angles.halfAperture < math.Pi/2 {
+		sidesMeet := sideInset / angles.halfSin // distance from the center
+		if sidesMeet >= outRadius {
+			return // nothing left between the sides
+		}
+		if sidesMeet >= inRadius {
+			inX, inY = sidesMeet, 0
+		}
+	}
+	outX, outY := corner(outRadius)
+	r.fillRadialWedge(target, cx, cy, inRadius, outRadius, angles, inX, inY, outX, outY, rounding)
+}
+
+// fillRadialWedge draws a sector with outwards rounding, given the inner and
+// outer corners of one of its sides. the other side mirrors them. the corners
+// are given as if the sector were centered at (0, 0) and pointed right.
+func (r *Renderer) fillRadialWedge(target *ebiten.Image, cx, cy, inRadius, outRadius float64, angles sectorAngles, inX, inY, outX, outY, rounding float64) {
+	minX, minY, maxX, maxY := radialWedgeBounds(cx, cy, outRadius, angles, inX, inY, outX, outY)
+	margin := float32(rounding)
+	minX -= margin
+	maxX += margin
+	minY -= margin
+	maxY += margin
+
+	r.setDstRectCoords(minX, minY, maxX, maxY)
+	r.opts.Uniforms["Radiuses"] = [2]float32{float32(inRadius), float32(outRadius)}
+	r.opts.Uniforms["InPoint"] = [2]float32{float32(inX), float32(inY)}
+	r.opts.Uniforms["OutPoint"] = [2]float32{float32(outX), float32(outY)}
+
+	r.setSrcOffsetsRotated(float32(cx), float32(cy), -angles.centerDir)
+	r.setFlatCustomVAs01(float32(rounding), 0)
+	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderRadialSectorSegment.Load(), &r.opts)
+	clear(r.opts.Uniforms)
 }
 
 // FillEllipse draws a smooth filled ellipse.

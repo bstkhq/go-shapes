@@ -46,7 +46,6 @@ const (
 	WarnInvalidNoiseSeedClamped
 	WarnTooManyVertexAttribs
 	WarnTooManyColorsClamped
-	WarnInvalidApertureClamped
 	WarnSelfIntersectingQuad
 	WarnInvalidTapsClamped
 
@@ -104,8 +103,6 @@ func (w Warning) Message() string {
 		return "too many vertex attributes, ignored excess ones"
 	case WarnTooManyColorsClamped:
 		return "too many color values, clamped to max"
-	case WarnInvalidApertureClamped:
-		return "aperture out of [0, 2*Pi], clamped"
 	case WarnSelfIntersectingQuad:
 		return "self-intersecting quads not supported"
 	case WarnInvalidTapsClamped:

@@ -368,7 +368,7 @@ func refBlurredShape(size int, sigma float64, inside func(x, y float64) bool) *i
 			for sy := range Samples {
 				for sx := range Samples {
 					if inside(float64(x)+(float64(sx)+0.5)/Samples, float64(y)+(float64(sy)+0.5)/Samples) {
-						count++
+						count += 1
 					}
 				}
 			}
@@ -429,12 +429,12 @@ func TestFillRadialSectorInnerRoundingStaysInside(t *testing.T) {
 				for i := 0; i < refSectorSize*refSectorSize; i++ {
 					drawn := img.Pix[i*4+3] > 128
 					if drawn && plain.Pix[i*4+3] == 0 {
-						outside++
+						outside += 1
 					}
 					// one pixel of margin for the antialiased edge
-					deep := sector.edgeDist(i%refSectorSize, i/refSectorSize) > rounding+1
+					deep := sector.signedDist(i%refSectorSize, i/refSectorSize) < -(rounding + 1)
 					if deep && !drawn {
-						missing++
+						missing += 1
 					}
 				}
 				if outside > 0 || missing > 0 {
@@ -501,26 +501,60 @@ func TestFillRadialSectorRoundingFadesSmoothly(t *testing.T) {
 	})
 }
 
-// refSectors are the shapes for the FillRadialSector rounding tests. They
-// include pies narrower and wider than 180º, and annular sectors with thin and
-// thick rings, small holes, and narrow to wide apertures.
-var refSectors = []refSector{
-	{0, 160, 90}, {0, 160, 135}, {0, 160, 200}, {0, 160, 270},
-	{32, 160, 135}, {64, 160, 90}, {2, 160, 135}, {8, 160, 90},
-	{100, 160, 45}, {16, 160, 30}, {8, 160, 270}, {32, 160, 180},
+// Checks that SideInset moves the straight sides in by the right distance. We
+// draw each sector with an inset, and use signedDist to calculate where its
+// arcs and straight sides should be. Pixels inside the sector must be opaque,
+// and pixels outside, empty.
+func TestFillRadialSectorSideInset(t *testing.T) {
+	pixcheck.Run(t, func() {
+		r := NewRenderer()
+		r.SetColor(color.RGBA{255, 255, 255, 255})
+		target := ebiten.NewImage(refSectorSize, refSectorSize)
+		for _, sector := range refSectors {
+			for _, sideInset := range []float64{0.5, 3, 12, 40} {
+				sector.sideInset = sideInset
+				img := sector.draw(r, target, 0)
+				outside, missing := 0, 0
+				for i := 0; i < refSectorSize*refSectorSize; i++ {
+					alpha := img.Pix[i*4+3]
+					dist := sector.signedDist(i%refSectorSize, i/refSectorSize)
+					// the antialiased edge goes 1.33 pixels inwards
+					if dist < -1.5 && alpha < 255 {
+						missing += 1
+					} else if dist > 0.1 && alpha > 0 {
+						outside += 1
+					}
+				}
+				if outside > 0 || missing > 0 {
+					t.Errorf("%v: %d pixels outside the sector, %d missing", sector, outside, missing)
+				}
+			}
+		}
+	})
 }
 
-// refSector is a FillRadialSector shape for the rounding tests, centered off
-// the pixel grid on a refSectorSize canvas and pointing in a direction that
-// isn't axis aligned. An inRadius of 0 makes a pie.
-type refSector struct{ inRadius, outRadius, apertureDeg float64 }
+// refSectors are the shapes for the FillRadialSector tests. They include pies
+// narrower and wider than 180º, and annular sectors with thin and thick rings,
+// small holes, narrow to wide apertures, and side insets.
+var refSectors = []refSector{
+	{0, 160, 90, 0}, {0, 160, 135, 0}, {0, 160, 200, 0}, {0, 160, 270, 0},
+	{32, 160, 135, 0}, {64, 160, 90, 0}, {2, 160, 135, 0}, {8, 160, 90, 0},
+	{100, 160, 45, 0}, {16, 160, 30, 0}, {8, 160, 270, 0}, {32, 160, 180, 0},
+	{0, 160, 90, 10}, {0, 160, 180, 10}, {0, 160, 270, 10}, {64, 160, 90, 10},
+	{16, 160, 60, 10}, {8, 160, 270, 20}, {64, 160, 350, 10}, {100, 160, 45, 20},
+}
+
+// refSector is a FillRadialSector shape for the tests, centered off the pixel
+// grid on a refSectorSize canvas and pointing in a direction that isn't axis
+// aligned. An inRadius of 0 makes a pie.
+type refSector struct{ inRadius, outRadius, apertureDeg, sideInset float64 }
 
 const refSectorSize = 400
 
 var refSectorCenter = [2]float64{200.3, 199.6}
 
 func (s refSector) String() string {
-	return fmt.Sprintf("in %v, out %v, aperture %vº", s.inRadius, s.outRadius, s.apertureDeg)
+	return fmt.Sprintf("in %v, out %v, aperture %vº, side inset %v", s.inRadius, s.outRadius, s.apertureDeg, s.sideInset)
 }
 
 func (s refSector) rads() (startRads, endRads float64) {
@@ -533,28 +567,41 @@ func (s refSector) rads() (startRads, endRads float64) {
 // and returns the target's pixels
 func (s refSector) draw(r *Renderer, target *ebiten.Image, rounding float64) *image.RGBA {
 	startRads, endRads := s.rads()
+	opts := RingOpts(float32(s.inRadius), float32(s.outRadius), startRads, endRads)
+	opts.SideInset = float32(s.sideInset)
+	opts.Rounding = float32(-rounding)
 	target.Clear()
-	r.FillRadialSector(target, float32(refSectorCenter[0]), float32(refSectorCenter[1]), float32(s.inRadius), float32(s.outRadius), startRads, endRads, float32(-rounding))
+	r.FillRadialSector(target, float32(refSectorCenter[0]), float32(refSectorCenter[1]), opts)
 	return pixcheck.Read(target)
 }
 
-// edgeDist returns how far the center of pixel (x, y) is from the sector's
-// edge, or 0 if it's outside the sector
-func (s refSector) edgeDist(x, y int) float64 {
+// signedDist returns the signed distance from the center of pixel (x, y) to the
+// sector's outline, which includes both the arcs and the straight sides. It's
+// negative inside the sector. Outside, the distance can be smaller than the
+// real one
+func (s refSector) signedDist(x, y int) float64 {
 	startRads, _ := s.rads()
 	aperture := s.apertureDeg * math.Pi / 180
 	px := float64(x) + 0.5 - refSectorCenter[0]
 	py := float64(y) + 0.5 - refSectorCenter[1]
 	radius := math.Hypot(px, py)
-	if radius < s.inRadius || radius > s.outRadius || uradsDeltaCW(startRads, normURads(math.Atan2(py, px))) > aperture {
-		return 0
-	}
 
-	dist := min(s.outRadius-radius, radius-s.inRadius)
+	// arcs: positive past the outer radius or inside the hole
+	arcDist := max(radius-s.outRadius, s.inRadius-radius)
+
+	// straight sides: distance to the closest one before the inset, positive
+	// outside the aperture. the sides go from the center to infinity
+	sideDist := math.Inf(1)
 	for _, rads := range []float64{startRads, startRads + aperture} {
 		sin, cos := math.Sincos(rads)
-		along := clamp(px*cos+py*sin, s.inRadius, s.outRadius)
-		dist = min(dist, math.Hypot(px-along*cos, py-along*sin))
+		along := max(px*cos+py*sin, 0)
+		sideDist = min(sideDist, math.Hypot(px-along*cos, py-along*sin))
 	}
-	return dist
+	if uradsDeltaCW(startRads, normURads(math.Atan2(py, px))) <= aperture {
+		sideDist = -sideDist
+	}
+	sideDist += s.sideInset
+
+	// a pixel is inside the sector only if both distances are negative
+	return max(arcDist, sideDist)
 }

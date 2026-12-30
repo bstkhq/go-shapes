@@ -289,7 +289,7 @@ func TestStrokeArc(t *testing.T) {
 		// the sector up to the radius, to see where the stroke sits
 		if ebiten.IsKeyPressed(ebiten.KeyQ) {
 			ctx.Renderer.SetColorF32A(ScaleAlphaF32A(tcMagenta, 0.5))
-			ctx.Renderer.FillRadialSector(canvas, cx, cy, 0, radius, startRads, endRads, 0)
+			ctx.Renderer.FillRadialSector(canvas, cx, cy, PieOpts(radius, startRads, endRads))
 		}
 	}
 
@@ -521,10 +521,10 @@ func TestFillCircularSectorInner(t *testing.T) {
 		if debugBounds {
 			ctx.Renderer.Options().Blend = ebiten.BlendCopy
 		}
-		ctx.Renderer.fillCircularSector(canvas, cx, cy, radius, startRads, endRads, rounding)
+		ctx.Renderer.innerRoundingFillCircularSector(canvas, cx, cy, radius, newSectorAngles(startRads, endRads), 0, -rounding)
 		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
 		ctx.Renderer.SetColorF32(0.0, 0.5, 0.5, 0.5)
-		ctx.Renderer.FillRadialSector(canvas, cx, cy, 0, float32(radius), startRads, endRads, 0.0)
+		ctx.Renderer.FillRadialSector(canvas, cx, cy, PieOpts(float32(radius), startRads, endRads))
 	}
 
 	app := NewTestApp(updater, drawer)
@@ -546,10 +546,12 @@ func TestFillRadialSector(t *testing.T) {
 			inRadius = 0.0
 		}
 
+		opts := RingOpts(inRadius, outRadius, startRads, endRads)
+		opts.Rounding = float32(-16.0 + ctx.DistAnim(32.0, 1.0))
 		ctx.Renderer.SetColorF32A(tcWhite)
-		ctx.Renderer.FillRadialSector(canvas, cx, cy, inRadius, outRadius, startRads, endRads, float32(-16.0+ctx.DistAnim(32.0, 1.0)))
+		ctx.Renderer.FillRadialSector(canvas, cx, cy, opts)
 		ctx.Renderer.SetColorF32(0.0, 0.5, 0.5, 0.5)
-		ctx.Renderer.FillRadialSector(canvas, cx, cy, inRadius, outRadius, startRads, endRads, 0.0)
+		ctx.Renderer.FillRadialSector(canvas, cx, cy, opts)
 	}
 
 	app := NewTestApp(updater, drawer)
@@ -563,6 +565,7 @@ func TestFillRadialSectorRounding(t *testing.T) {
 	var startRads, aperture float64 = 0, math.Pi / 4.0
 	var inRadius, outRadius float32 = 64.0, 128.0
 	var rounding float32 = -16.0
+	var sideInset float32
 	var animAperture, animRounding bool
 
 	updater := func(ctx TestAppCtx) {
@@ -580,14 +583,15 @@ func TestFillRadialSectorRounding(t *testing.T) {
 			roundingChange = float32(1.0)
 		}
 		rounding = updateParam(ctx, ebiten.KeyR, rounding, -48.0, 48.0, roundingChange)
+		sideInset = updateParam(ctx, ebiten.KeyD, sideInset, 0, 48.0, 2.0)
 		animAperture = updateToggle(ctx, ebiten.KeyE, animAperture)
 		animRounding = updateToggle(ctx, ebiten.KeyT, animRounding)
 	}
 	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
 		ctx.Renderer.SetColorF32A(tcWhite)
 		info := fmt.Sprintf(
-			"startRads: %.02f [S]\naperture: %.02f [A]\nin/out radius: %.02f / %.02f [Q / W]\nrounding: %.02f [R]\nAnim aperture/rounding: %t, %t [E / T]",
-			startRads, aperture, inRadius, outRadius, rounding, animAperture, animRounding,
+			"startRads: %.02f [S]\naperture: %.02f [A]\nin/out radius: %.02f / %.02f [Q / W]\nrounding: %.02f [R]\nside inset: %.02f [D]\nAnim aperture/rounding: %t, %t [E / T]",
+			startRads, aperture, inRadius, outRadius, rounding, sideInset, animAperture, animRounding,
 		)
 		ctx.Renderer.Text(canvas, info, 8, 8, TextOpts(1.0, TopLeft.Snap(CapLine)))
 
@@ -605,67 +609,16 @@ func TestFillRadialSectorRounding(t *testing.T) {
 		cx, cy := w/2.0, h/2.0
 
 		endRads := startRads + clamp(aperture+apertureAnim, 0, 2.0*math.Pi)
+		opts := RingOpts(inRadius, outRadius, startRads, endRads)
+		opts.SideInset = sideInset
 		if ctx.SpacePressed {
 			ctx.Renderer.SetColorF32(0.5, 0.5, 0.5, 0.5)
-			ctx.Renderer.FillRadialSector(canvas, cx, cy, inRadius, outRadius, startRads, endRads, 0)
+			ctx.Renderer.FillRadialSector(canvas, cx, cy, opts)
 		} else {
 			ctx.Renderer.SetColorF32A(tcWhite)
-			ctx.Renderer.FillRadialSector(canvas, cx, cy, inRadius, outRadius, startRads, endRads, rounding+roundingAnim)
+			opts.Rounding = rounding + roundingAnim
+			ctx.Renderer.FillRadialSector(canvas, cx, cy, opts)
 		}
-	}
-
-	app := NewTestApp(updater, drawer)
-	if err := ebiten.RunGame(app); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// go test -tags interactive -run ^TestFillRadialWedge$ . -count 1
-func TestFillRadialWedge(t *testing.T) {
-	var inRate, outRate = 0.2, 0.35
-	var rotate = true
-	var showBounds bool
-
-	updater := func(ctx TestAppCtx) {
-		rotate = updateToggle(ctx, ebiten.KeyR, rotate)
-		showBounds = updateToggle(ctx, ebiten.KeyB, showBounds)
-		inRate = updateParam(ctx, ebiten.KeyI, inRate, 0.0, 1.0, 0.05)
-		outRate = updateParam(ctx, ebiten.KeyO, outRate, 0.0, 1.0, 0.05)
-	}
-	drawer := func(canvas *ebiten.Image, ctx TestAppCtx) {
-		canvas.Fill(backTestColor)
-
-		info := fmt.Sprintf(
-			"In/OutRate: %.02f / %.02f [I/O]\nRotate: %t [R]\nShow bounds: %t [B]",
-			inRate, outRate, rotate, showBounds,
-		)
-		ctx.Renderer.SetColorF32A(tcWhite)
-		ctx.Renderer.Text(canvas, info, 12, 12, TextOpts(1.0, TopLeft.Snap(CapLine)))
-
-		w, h := rectSizeF32(canvas.Bounds())
-		cx, cy := w/2.0, h/2.0
-		inRadius, outRadius := 128.0, 192.0
-
-		// draw guidelines
-		ctx.Renderer.SetColorF32(0.4, 0.4, 0.4, 1.0)
-		ctx.Renderer.StrokeCircle(canvas, cx, cy, float32(inRadius), 3.0)
-		ctx.Renderer.StrokeCircle(canvas, cx, cy, float32(outRadius), 3.0)
-		centerDir := ctx.ModAnim(2*math.Pi, 0.5)
-		if !rotate {
-			centerDir = 0.0
-		}
-		sin, cos := math.Sincos(centerDir)
-		r := outRadius + 32.0
-		ctx.Renderer.StrokeLine(canvas, PtF32(cx, cy), PtF32(cx+float32(r*cos), cy+float32(r*sin)), 3.0)
-
-		// draw wedge
-		ctx.Renderer.SetColorF32A(tcWhite)
-		rounding := -16.0 + ctx.DistAnim(32.0, 1.0)
-		if showBounds {
-			ctx.Renderer.Options().Blend = ebiten.BlendCopy
-		}
-		ctx.Renderer.fillRadialWedge(canvas, float64(cx), float64(cy), inRadius, outRadius, centerDir, inRate*2*math.Pi, outRate*2*math.Pi, rounding)
-		ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
 	}
 
 	app := NewTestApp(updater, drawer)

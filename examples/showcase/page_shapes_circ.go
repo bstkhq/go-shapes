@@ -236,7 +236,8 @@ func paramsShapesCircSector() []Parameter {
 		NewSlider("OutRadius").AtValue(0.9, 0.0).AtColumn(2),
 		NewSlider("Start").AtValue(0.75, 0.0).AtColumn(1), // top
 		NewSlider("End").AtValue(0.45, 0.4).AtColumn(2),
-		NewSlider("Rounding").AtValue(0.75, 0.0).WithZero(2.0 / 3.0),
+		NewSlider("Rounding").AtValue(0.75, 0.0).WithZero(2.0 / 3.0).AtColumn(1),
+		NewSlider("SideInset").AtColumn(2),
 	}
 }
 
@@ -246,7 +247,9 @@ func renderShapesCircSector(target *ebiten.Image, ctx RenderContext) {
 	inRadius := mapUnitF32(ctx.GetParam("InRadius").Current, 0, height*0.45) // 0 makes a pie
 	startRads := mapUnit(ctx.GetParam("Start").Current, 0, 2*math.Pi)
 	endRads := mapUnit(ctx.GetParam("End").Current, 0, 2*math.Pi)
-	rounding := mapUnitF32(ctx.GetParam("Rounding").Current, -height*0.1, height*0.05)
+	opts := shapes.RingOpts(inRadius, outRadius, startRads, endRads)
+	opts.Rounding = mapUnitF32(ctx.GetParam("Rounding").Current, -height*0.1, height*0.05)
+	opts.SideInset = mapUnitF32(ctx.GetParam("SideInset").Current, 0, height*0.1)
 	applyColorSet(ctx)
-	ctx.Renderer.FillRadialSector(clip(target, ctx.Area), ctr.X, ctr.Y, inRadius, outRadius, startRads, endRads, rounding)
+	ctx.Renderer.FillRadialSector(clip(target, ctx.Area), ctr.X, ctr.Y, opts)
 }

@@ -40,7 +40,7 @@ func (gen *GoldenRatioGen) Float64() float64 {
 // RadsSpan returns the start and end angles (in radians) centered
 // around centerDir. fillRate must be in [0...1].
 //
-// This is a helper function often used with [Renderer.FillCircSector]()
+// This is a helper function often used with [Renderer.FillRadialSector]()
 // and similar functions.
 //
 // See [RadsRight] constants for angle conventions and docs.
@@ -382,18 +382,18 @@ func radialSectorBounds(cx, cy float32, inRadius, outRadius float32, startRads, 
 }
 
 // inX, inY, outX, outY are relative to centerDir = 0 (right).
-func radialWedgeBounds(cx, cy, outRadius, inX, inY, outX, outY, dir, dirSin, dirCos float64) (minX, minY, maxX, maxY float32) {
-	ri1x, ri1y := rotate(inX, inY, dirSin, dirCos)
-	ri2x, ri2y := rotate(inX, -inY, dirSin, dirCos)
-	ro1x, ro1y := rotate(outX, outY, dirSin, dirCos)
-	ro2x, ro2y := rotate(outX, -outY, dirSin, dirCos)
+func radialWedgeBounds(cx, cy, outRadius float64, angles sectorAngles, inX, inY, outX, outY float64) (minX, minY, maxX, maxY float32) {
+	ri1x, ri1y := rotate(inX, inY, angles.centerSin, angles.centerCos)
+	ri2x, ri2y := rotate(inX, -inY, angles.centerSin, angles.centerCos)
+	ro1x, ro1y := rotate(outX, outY, angles.centerSin, angles.centerCos)
+	ro2x, ro2y := rotate(outX, -outY, angles.centerSin, angles.centerCos)
 
 	minX64, minY64 := min(ri1x, ri2x, ro1x, ro2x), min(ri1y, ri2y, ro1y, ro2y)
 	maxX64, maxY64 := max(ri1x, ri2x, ro1x, ro2x), max(ri1y, ri2y, ro1y, ro2y)
 
 	deltaRads := math.Atan2(outY, outX)
-	startRads := uradsAddCW(dir, -deltaRads)
-	outRads := uradsAddCW(dir, deltaRads)
+	startRads := uradsAddCW(angles.centerDir, -deltaRads)
+	outRads := uradsAddCW(angles.centerDir, deltaRads)
 	if uradsWithinCW(RadsRight, startRads, outRads) {
 		maxX64 = outRadius
 	}
@@ -574,28 +574,6 @@ func lineSegmentIntersect(line lineF32, segment segmentF32) (PointF32, bool) {
 	}
 
 	return line.Origin.Add(line.Dir.Scale(tLine)), true
-}
-
-// (cx, cy) is a point on circle, (ox, oy) is an outside point.
-// Circle center is assumed to be (0,0). this function will return
-// (cx, cy) unless the line from c to o crosses another point
-// in the circle first.
-func lineCircIntersect(radius, cx, cy, ox, oy float64) (float64, float64) {
-	dx, dy := ox-cx, oy-cy
-	dd := dx*dx + dy*dy
-	if dd == 0 {
-		return cx, cy
-	}
-
-	// direct second root (t=0 is not relevant)
-	t := -2.0 * (cx*dx + cy*dy) / dd
-
-	// forward check
-	if t > 0 {
-		return cx + t*dx, cy + t*dy
-	}
-
-	return cx, cy
 }
 
 // circIntersect returns up to two intersection points between two circles.

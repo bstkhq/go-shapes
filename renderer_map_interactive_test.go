@@ -159,7 +159,7 @@ func testMapQuad(t *testing.T, drawQuad func(*Renderer, *ebiten.Image, *ebiten.I
 	app.Renderer.Gradient(img, gradientOpts, DirRadsTTB)
 	app.Renderer.SetColorF32A(tcBlue)
 	sr, er := RadsSpan(DirRadsTTB, 0.15)
-	app.Renderer.FillRadialSector(img, CardWidth/2, CardHeight/2-32, 0, 64, sr, er, 0)
+	app.Renderer.FillRadialSector(img, CardWidth/2, CardHeight/2-32, PieOpts(64, sr, er))
 	const PatternPitch, ShapeRadius = 12, 4
 	topHalf := img.SubImage(image.Rect(0, 0, CardWidth, CardHeight/2)).(*ebiten.Image)
 	bottomHalf := img.SubImage(image.Rect(0, CardHeight/2, CardWidth, CardHeight)).(*ebiten.Image)
