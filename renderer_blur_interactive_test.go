@@ -98,12 +98,12 @@ func TestDirBlur(t *testing.T) {
 		lc := ctx.LeftClickF32()
 		ctx.Renderer.SetColor(color.RGBA{0, 0, 255, 255})
 		r := float32(ctx.DistAnim(float64(fxRadius), 1.0))
-		ctx.Renderer.blurVert(canvas, ctx.Images[0], lc.X-radius, lc.Y-radius, r)
+		ctx.Renderer.blurDir(canvas, ctx.Images[0], lc.X-radius, lc.Y-radius, r, dirVert)
 
 		rc := ctx.RightClickF32()
 		ctx.Renderer.SetColor(color.RGBA{255, 0, 0, 255})
 		ctx.Renderer.SetTint(1)
-		ctx.Renderer.blurHorz(canvas, ctx.Images[0], rc.X-radius, rc.Y-radius, fxRadius)
+		ctx.Renderer.blurDir(canvas, ctx.Images[0], rc.X-radius, rc.Y-radius, fxRadius, dirHorz)
 		ctx.Renderer.SetTint(0)
 
 		rect := image.Rect(480-8, 96-16, 480+80-8, 96+16)
@@ -111,12 +111,12 @@ func TestDirBlur(t *testing.T) {
 		ctx.Renderer.SetColor(color.RGBA{255, 255, 255, 255})
 		if ctx.SpacePressed {
 			// see notes on TestBlur2
-			ctx.Renderer.blurVert(canvas, ctx.Images[1], 480, 96, 15.5)
+			ctx.Renderer.blurDir(canvas, ctx.Images[1], 480, 96, 15.5, dirVert)
 			ctx.Renderer.Options().Blend = ebiten.BlendXor
 			ctx.Renderer.Blur2(canvas, ctx.Images[2], 480, 96, 15.5, 15.5)
 			ctx.Renderer.Options().Blend = ebiten.BlendSourceOver
 		} else {
-			ctx.Renderer.blurVert(canvas, ctx.Images[1], 480, 96, 15.5)
+			ctx.Renderer.blurDir(canvas, ctx.Images[1], 480, 96, 15.5, dirVert)
 		}
 	}
 

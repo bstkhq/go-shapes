@@ -225,7 +225,8 @@ func (r *Renderer) applyKernelDirect(target, mask *ebiten.Image, ox, oy float32,
 	r.opts.Uniforms["Radius"] = opts.VertKernel.Radius()
 	r.opts.Uniforms["Kernel"] = gaussKernels[opts.VertKernel]
 	r.opts.Images[0] = tmp
-	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderKernVertFinish.Load(), &r.opts)
+	r.opts.Uniforms["Dir"] = dirVert
+	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDirKern.Load(), &r.opts)
 	r.opts.Images[0] = nil
 	clear(r.opts.Uniforms)
 	if blend != nil {
@@ -251,7 +252,8 @@ func (r *Renderer) applyKernelOp(down, dkern, dkernHorz *ebiten.Image, dkernW64,
 	r.setDstRectCoords(0, 0, float32(dkernW64)+2, float32(dkernH64)+2)
 	r.setSrcRectCoords(0, float32(-halfVertMargin), float32(dkernW64)+2, float32(downH64+halfVertMargin)+2)
 	r.opts.Images[0] = dkernHorz
-	dkern.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderKernVertFinish.Load(), &r.opts)
+	r.opts.Uniforms["Dir"] = dirVert
+	dkern.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDirKern.Load(), &r.opts)
 	r.opts.Images[0] = nil
 	clear(r.opts.Uniforms)
 }

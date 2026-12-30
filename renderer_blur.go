@@ -61,10 +61,10 @@ func (r *Renderer) Blur2(target *ebiten.Image, mask *ebiten.Image, ox, oy, horzR
 	horzRadius = r.warnClampNonNegArgF32(horzRadius, 32, WarnRadiusClamped)
 	vertRadius = r.warnClampNonNegArgF32(vertRadius, 32, WarnRadiusClamped)
 	if horzRadius == 0 {
-		r.blurVert(target, mask, ox, oy, vertRadius)
+		r.blurDir(target, mask, ox, oy, vertRadius, dirVert)
 		return
 	} else if vertRadius == 0 {
-		r.blurHorz(target, mask, ox, oy, horzRadius)
+		r.blurDir(target, mask, ox, oy, horzRadius, dirHorz)
 		return
 	}
 
@@ -76,36 +76,32 @@ func (r *Renderer) Blur2(target *ebiten.Image, mask *ebiten.Image, ox, oy, horzR
 	r.opts.Blend = ebiten.BlendCopy
 	memo := r.tint
 	r.tint = 0.0
-	r.blurVert(tmp, mask, 0, ceilVertRadius, vertRadius)
+	r.blurDir(tmp, mask, 0, ceilVertRadius, vertRadius, dirVert)
 	r.opts.Blend = preBlend
 	r.tint = memo
-	r.blurHorz(target, tmp, ox, oy-ceilVertRadius, horzRadius)
+	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz)
 }
 
+// directions for blurDir and glowDir
+var (
+	dirHorz = [2]float32{1, 0}
+	dirVert = [2]float32{0, 1}
+)
+
 // This operation is affected by [Renderer.Tint].
-func (r *Renderer) blurVert(target *ebiten.Image, mask *ebiten.Image, ox, oy, radius float32) {
+func (r *Renderer) blurDir(target *ebiten.Image, mask *ebiten.Image, ox, oy, radius float32, dir [2]float32) {
 	sox, soy, sw, sh := rectOriginSizeF32(mask.Bounds())
 	ceilRadius := ceilF32(radius)
-	r.setDstRectCoords(ox, oy-ceilRadius, ox+sw, oy+sh+ceilRadius)
-	r.setSrcRectCoords(sox, soy-ceilRadius, sox+sw, soy+sh+ceilRadius)
+	marginX, marginY := ceilRadius*dir[0], ceilRadius*dir[1]
+	r.setDstRectCoords(ox-marginX, oy-marginY, ox+sw+marginX, oy+sh+marginY)
+	r.setSrcRectCoords(sox-marginX, soy-marginY, sox+sw+marginX, soy+sh+marginY)
 	r.setFlatCustomVAs01(radius, r.tint)
 
 	r.opts.Images[0] = mask
-	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurVert.Load(), &r.opts)
+	r.opts.Uniforms["Dir"] = dir
+	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDir.Load(), &r.opts)
 	r.opts.Images[0] = nil
-}
-
-// This operation is affected by [Renderer.Tint].
-func (r *Renderer) blurHorz(target *ebiten.Image, mask *ebiten.Image, ox, oy, radius float32) {
-	sox, soy, sw, sh := rectOriginSizeF32(mask.Bounds())
-	ceilRadius := ceilF32(radius)
-	r.setDstRectCoords(ox-ceilRadius, oy, ox+sw+ceilRadius, oy+sh)
-	r.setSrcRectCoords(sox-ceilRadius, soy, sox+sw+ceilRadius, soy+sh)
-	r.setFlatCustomVAs01(radius, r.tint)
-
-	r.opts.Images[0] = mask
-	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurHorz.Load(), &r.opts)
-	r.opts.Images[0] = nil
+	delete(r.opts.Uniforms, "Dir")
 }
 
 // BlurK is the fixed kernel version of [Renderer.Blur2](). See [KernelOptions]
@@ -118,7 +114,8 @@ func (r *Renderer) blurHorz(target *ebiten.Image, mask *ebiten.Image, ox, oy, ra
 func (r *Renderer) BlurK(target *ebiten.Image, mask *ebiten.Image, ox, oy float32, opts KernelOptions) {
 	invokeShader := func(downHorzTarget *ebiten.Image) {
 		r.setFlatCustomVA0(r.tint)
-		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurHorzKern.Load(), &r.opts)
+		r.opts.Uniforms["Dir"] = dirHorz
+		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDirKern.Load(), &r.opts)
 	}
 	r.applyKernel(target, mask, ox, oy, opts, invokeShader, nil)
 }

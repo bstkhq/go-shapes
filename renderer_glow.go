@@ -6,11 +6,12 @@ import (
 
 // helper for glow effects.
 // this operation is affected by [Renderer.Tint].
-func (r *Renderer) glowVert(shader *ebiten.Shader, target *ebiten.Image, mask *ebiten.Image, ox, oy, radius, threshStart, threshEnd float32, blend *ebiten.Blend) {
+func (r *Renderer) glowDir(shader *ebiten.Shader, target *ebiten.Image, mask *ebiten.Image, ox, oy, radius, threshStart, threshEnd float32, dir [2]float32, blend *ebiten.Blend) {
 	sox, soy, sw, sh := rectOriginSizeF32(mask.Bounds())
 	ceilRadius := ceilF32(radius)
-	r.setDstRectCoords(ox, oy-ceilRadius, ox+sw, oy+sh+ceilRadius)
-	r.setSrcRectCoords(sox, soy-ceilRadius, sox+sw, soy+sh+ceilRadius)
+	marginX, marginY := ceilRadius*dir[0], ceilRadius*dir[1]
+	r.setDstRectCoords(ox-marginX, oy-marginY, ox+sw+marginX, oy+sh+marginY)
+	r.setSrcRectCoords(sox-marginX, soy-marginY, sox+sw+marginX, soy+sh+marginY)
 	r.setFlatCustomVAs(radius, threshStart, threshEnd, r.tint)
 
 	var memoBlend ebiten.Blend
@@ -19,30 +20,10 @@ func (r *Renderer) glowVert(shader *ebiten.Shader, target *ebiten.Image, mask *e
 		r.opts.Blend = *blend
 	}
 	r.opts.Images[0] = mask
+	r.opts.Uniforms["Dir"] = dir
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 	r.opts.Images[0] = nil
-	if blend != nil {
-		r.opts.Blend = memoBlend
-	}
-}
-
-// helper for glow effects.
-// this operation is affected by [Renderer.Tint].
-func (r *Renderer) glowHorz(shader *ebiten.Shader, target *ebiten.Image, mask *ebiten.Image, ox, oy, radius, threshStart, threshEnd float32, blend *ebiten.Blend) {
-	sox, soy, sw, sh := rectOriginSizeF32(mask.Bounds())
-	ceilRadius := ceilF32(radius)
-	r.setDstRectCoords(ox-ceilRadius, oy, ox+sw+ceilRadius, oy+sh)
-	r.setSrcRectCoords(sox-ceilRadius, soy, sox+sw+ceilRadius, soy+sh)
-	r.setFlatCustomVAs(radius, threshStart, threshEnd, r.tint)
-
-	var memoBlend ebiten.Blend
-	if blend != nil {
-		memoBlend = r.opts.Blend
-		r.opts.Blend = *blend
-	}
-	r.opts.Images[0] = mask
-	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
-	r.opts.Images[0] = nil
+	delete(r.opts.Uniforms, "Dir")
 	if blend != nil {
 		r.opts.Blend = memoBlend
 	}
@@ -77,10 +58,10 @@ func (r *Renderer) Glow2(target *ebiten.Image, mask *ebiten.Image, ox, oy, horzR
 	horzRadius = r.warnClampNonNegArgF32(horzRadius, 32, WarnRadiusClamped)
 	vertRadius = r.warnClampNonNegArgF32(vertRadius, 32, WarnRadiusClamped)
 	if horzRadius == 0 {
-		r.glowVert(shaderGlowVert.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, &ebiten.BlendLighter)
+		r.glowDir(shaderGlowDir.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, dirVert, &ebiten.BlendLighter)
 		return
 	} else if vertRadius == 0 {
-		r.glowHorz(shaderGlowHorz.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, &ebiten.BlendLighter)
+		r.glowDir(shaderGlowDir.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, dirHorz, &ebiten.BlendLighter)
 		return
 	}
 
@@ -90,12 +71,12 @@ func (r *Renderer) Glow2(target *ebiten.Image, mask *ebiten.Image, ox, oy, horzR
 	tmp, _ := r.getTemp(0, int(w32), int(h32), false)
 	preBlend := r.opts.Blend
 	r.opts.Blend = ebiten.BlendCopy
-	r.glowVert(shaderGlowVert.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, nil)
+	r.glowDir(shaderGlowDir.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, dirVert, nil)
 
 	memo := r.tint
 	r.tint = 0.0
 	r.opts.Blend = ebiten.BlendLighter
-	r.blurHorz(target, tmp, ox, oy-ceilVertRadius, horzRadius)
+	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz)
 	r.opts.Blend = preBlend
 	r.tint = memo
 }
@@ -144,10 +125,10 @@ func (r *Renderer) GlowDark2(target *ebiten.Image, mask *ebiten.Image, ox, oy fl
 	horzRadius = r.warnClampNonNegArgF32(horzRadius, 32, WarnRadiusClamped)
 	vertRadius = r.warnClampNonNegArgF32(vertRadius, 32, WarnRadiusClamped)
 	if horzRadius == 0 {
-		r.glowVert(shaderGlowDarkVert.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, &BlendMultiply)
+		r.glowDir(shaderGlowDarkDir.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, dirVert, &BlendMultiply)
 		return
 	} else if vertRadius == 0 {
-		r.glowHorz(shaderGlowDarkHorz.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, &BlendMultiply)
+		r.glowDir(shaderGlowDarkDir.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, dirHorz, &BlendMultiply)
 		return
 	}
 
@@ -157,12 +138,12 @@ func (r *Renderer) GlowDark2(target *ebiten.Image, mask *ebiten.Image, ox, oy fl
 	tmp, _ := r.getTemp(0, int(w32), int(h32), false)
 	preBlend := r.opts.Blend
 	r.opts.Blend = ebiten.BlendCopy
-	r.glowVert(shaderGlowDarkVert.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, nil)
+	r.glowDir(shaderGlowDarkDir.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, dirVert, nil)
 
 	memo := r.tint
 	r.tint = 0.0
 	r.opts.Blend = BlendMultiply
-	r.blurHorz(target, tmp, ox, oy-ceilVertRadius, horzRadius)
+	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz)
 	r.opts.Blend = preBlend
 	r.tint = memo
 }
@@ -212,11 +193,11 @@ func (r *Renderer) GlowColor2(target *ebiten.Image, mask *ebiten.Image, ox, oy f
 
 	r.opts.Uniforms["RGB"] = rgb
 	if horzRadius == 0 {
-		r.glowVert(shaderGlowColorVert.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, &ebiten.BlendLighter)
+		r.glowDir(shaderGlowColorDir.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, dirVert, &ebiten.BlendLighter)
 		clear(r.opts.Uniforms)
 		return
 	} else if vertRadius == 0 {
-		r.glowHorz(shaderGlowColorHorz.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, &ebiten.BlendLighter)
+		r.glowDir(shaderGlowColorDir.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, dirHorz, &ebiten.BlendLighter)
 		clear(r.opts.Uniforms)
 		return
 	}
@@ -227,13 +208,13 @@ func (r *Renderer) GlowColor2(target *ebiten.Image, mask *ebiten.Image, ox, oy f
 	tmp, _ := r.getTemp(0, int(w32), int(h32), false)
 	preBlend := r.opts.Blend
 	r.opts.Blend = ebiten.BlendCopy
-	r.glowVert(shaderGlowColorVert.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, nil)
+	r.glowDir(shaderGlowColorDir.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, dirVert, nil)
 	clear(r.opts.Uniforms)
 
 	memo := r.tint
 	r.tint = 0.0
 	r.opts.Blend = ebiten.BlendLighter
-	r.blurHorz(target, tmp, ox, oy-ceilVertRadius, horzRadius)
+	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz)
 	r.opts.Blend = preBlend
 	r.tint = memo
 }

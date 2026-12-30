@@ -42,10 +42,6 @@ var shaderBilinear = shaderRef{src: shaderBilinearSrc}
 var shaderBicubicSrc []byte
 var shaderBicubic = shaderRef{src: shaderBicubicSrc}
 
-//go:embed shaders/kern_vert_finish.kage
-var shaderKernVertFinishSrc []byte
-var shaderKernVertFinish = shaderRef{src: shaderKernVertFinishSrc}
-
 //go:embed shaders/draw_tint_nearest.kage
 var shaderDrawTintNearestSrc []byte
 var shaderDrawTintNearest = shaderRef{src: shaderDrawTintNearestSrc}
@@ -230,53 +226,37 @@ var shaderMorphOutline = shaderRef{src: shaderMorphOutlineSrc}
 var shaderBlurNaiveSrc []byte
 var shaderBlurNaive = shaderRef{src: shaderBlurNaiveSrc}
 
-//go:embed shaders/blur/horz.kage
-var shaderBlurHorzSrc []byte
-var shaderBlurHorz = shaderRef{src: shaderBlurHorzSrc}
+//go:embed shaders/blur/dir.kage
+var shaderBlurDirSrc []byte
+var shaderBlurDir = shaderRef{src: shaderBlurDirSrc}
 
-//go:embed shaders/blur/vert.kage
-var shaderBlurVertSrc []byte
-var shaderBlurVert = shaderRef{src: shaderBlurVertSrc}
-
-//go:embed shaders/blur/horz_kern.kage
-var shaderBlurHorzKernSrc []byte
-var shaderBlurHorzKern = shaderRef{src: shaderBlurHorzKernSrc}
+//go:embed shaders/blur/dir_kern.kage
+var shaderBlurDirKernSrc []byte
+var shaderBlurDirKern = shaderRef{src: shaderBlurDirKernSrc}
 
 //go:embed shaders/blur/vogel.kage
 var shaderBlurVogelSrc []byte
 var shaderBlurVogel = shaderRef{src: shaderBlurVogelSrc}
 
-//go:embed shaders/glow/horz.kage
-var shaderGlowHorzSrc []byte
-var shaderGlowHorz = shaderRef{src: shaderGlowHorzSrc}
-
-//go:embed shaders/glow/vert.kage
-var shaderGlowVertSrc []byte
-var shaderGlowVert = shaderRef{src: shaderGlowVertSrc}
+//go:embed shaders/glow/dir.kage
+var shaderGlowDirSrc []byte
+var shaderGlowDir = shaderRef{src: shaderGlowDirSrc}
 
 //go:embed shaders/glow/horz_kern.kage
 var shaderGlowHorzKernSrc []byte
 var shaderGlowHorzKern = shaderRef{src: shaderGlowHorzKernSrc}
 
-//go:embed shaders/glow/dark_vert.kage
-var shaderGlowDarkVertSrc []byte
-var shaderGlowDarkVert = shaderRef{src: shaderGlowDarkVertSrc}
-
-//go:embed shaders/glow/dark_horz.kage
-var shaderGlowDarkHorzSrc []byte
-var shaderGlowDarkHorz = shaderRef{src: shaderGlowDarkHorzSrc}
+//go:embed shaders/glow/dark_dir.kage
+var shaderGlowDarkDirSrc []byte
+var shaderGlowDarkDir = shaderRef{src: shaderGlowDarkDirSrc}
 
 //go:embed shaders/glow/dark_horz_kern.kage
 var shaderGlowDarkHorzKernSrc []byte
 var shaderGlowDarkHorzKern = shaderRef{src: shaderGlowDarkHorzKernSrc}
 
-//go:embed shaders/glow/color_horz.kage
-var shaderGlowColorHorzSrc []byte
-var shaderGlowColorHorz = shaderRef{src: shaderGlowColorHorzSrc}
-
-//go:embed shaders/glow/color_vert.kage
-var shaderGlowColorVertSrc []byte
-var shaderGlowColorVert = shaderRef{src: shaderGlowColorVertSrc}
+//go:embed shaders/glow/color_dir.kage
+var shaderGlowColorDirSrc []byte
+var shaderGlowColorDir = shaderRef{src: shaderGlowColorDirSrc}
 
 //go:embed shaders/glow/color_horz_kern.kage
 var shaderGlowColorHorzKernSrc []byte

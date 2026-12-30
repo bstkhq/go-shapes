@@ -1,6 +1,8 @@
 //kage:unit pixels
 package main
 
+var Dir vec2 // (1, 0) for horizontal, (0, 1) for vertical
+
 func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 	const MaxRadius = 32.0
 
@@ -26,7 +28,7 @@ func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 		}
 
 		factor := exp(-(d * d) / sigma2)
-		clr := imageSrc0At(vec2(sourceCoords.x, sourceCoords.y+d))
+		clr := imageSrc0At(sourceCoords + Dir*d)
 		accColor += multByDark(clr, startThreshold, endThreshold) * factor
 		accWeight += factor
 	}
