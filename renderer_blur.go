@@ -115,11 +115,12 @@ func (r *Renderer) blurDir(target *ebiten.Image, mask *ebiten.Image, ox, oy, rad
 // and mask can be on the same image.
 func (r *Renderer) BlurK(target *ebiten.Image, mask *ebiten.Image, ox, oy float32, opts KernelOptions) {
 	invokeShader := func(downHorzTarget *ebiten.Image) {
-		r.setFlatCustomVA0(r.tint)
+		r.setFlatCustomVA0(0) // no tint
 		r.opts.Uniforms["Dir"] = dirHorz
+		r.opts.Uniforms["NeutralIntensity"] = true
 		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDirKern.Load(), &r.opts)
 	}
-	r.applyKernel(target, mask, ox, oy, opts, invokeShader, nil)
+	r.applyKernel(target, mask, ox, oy, opts, invokeShader, true, nil)
 }
 
 // BlurVogel applies a gaussian blur using numSamples distributed with a vogel

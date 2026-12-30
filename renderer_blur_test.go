@@ -79,3 +79,68 @@ func transposed(img *image.RGBA) *image.RGBA {
 	}
 	return out
 }
+
+// Checks the renderer colors on kernel blurs and glows, against the versions
+// with two radiuses. Kernels of size 31 are the same as a radius of 15.
+func TestKernelColors(t *testing.T) {
+	const Radius, Pad = 15, 32
+	kernel := KernelOpts(DownscaleNone, GaussK31)
+	rgb := [3]float32{0.9, 0.8, 0.9}
+	light, dark := color.RGBA{230, 210, 220, 255}, color.RGBA{50, 30, 40, 255}
+
+	ops := []struct {
+		name             string
+		mask, background color.RGBA
+		kernel, radiuses func(r *Renderer, target, mask *ebiten.Image)
+	}{
+		{
+			"BlurK", light, dark,
+			func(r *Renderer, target, mask *ebiten.Image) { r.BlurK(target, mask, Pad, Pad, kernel) },
+			func(r *Renderer, target, mask *ebiten.Image) { r.Blur2(target, mask, Pad, Pad, Radius, Radius) },
+		},
+		{
+			"GlowK", light, dark,
+			func(r *Renderer, target, mask *ebiten.Image) { r.GlowK(target, mask, Pad, Pad, 0.4, 0.7, kernel) },
+			func(r *Renderer, target, mask *ebiten.Image) {
+				r.Glow2(target, mask, Pad, Pad, Radius, Radius, 0.4, 0.7)
+			},
+		},
+		{
+			"GlowDarkK", dark, light,
+			func(r *Renderer, target, mask *ebiten.Image) { r.GlowDarkK(target, mask, Pad, Pad, 0.7, 0.4, kernel) },
+			func(r *Renderer, target, mask *ebiten.Image) {
+				r.GlowDark2(target, mask, Pad, Pad, Radius, Radius, 0.7, 0.4)
+			},
+		},
+		{
+			"GlowColorK", light, dark,
+			func(r *Renderer, target, mask *ebiten.Image) {
+				r.GlowColorK(target, mask, Pad, Pad, rgb, 0.4, 0.7, kernel)
+			},
+			func(r *Renderer, target, mask *ebiten.Image) {
+				r.GlowColor2(target, mask, Pad, Pad, Radius, Radius, rgb, 0.4, 0.7)
+			},
+		},
+	}
+
+	// the passes round to 8 bits, in a different order for each version
+	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 2}}
+	pixcheck.Run(t, func() {
+		r := NewRenderer()
+		r.SetColorF32(0.5, 0.1, 0, 0.5)
+		for _, op := range ops {
+			mask := ebiten.NewImage(40, 40)
+			mask.Fill(op.mask)
+			for _, tint := range []float32{0, 0.5, 1} {
+				r.SetTint(tint)
+				got, want := ebiten.NewImage(40+2*Pad, 40+2*Pad), ebiten.NewImage(40+2*Pad, 40+2*Pad)
+				got.Fill(op.background)
+				want.Fill(op.background)
+				op.kernel(r, got, mask)
+				op.radiuses(r, want, mask)
+				report.Compare(fmt.Sprintf("%s, tint %g", op.name, tint), got, want)
+			}
+		}
+	})
+	report.Check(t)
+}

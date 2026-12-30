@@ -95,9 +95,9 @@ func (r *Renderer) GlowK(target *ebiten.Image, mask *ebiten.Image, ox, oy float3
 	}
 
 	r.applyKernel(target, mask, ox, oy, opts, func(downHorzTarget *ebiten.Image) {
-		r.setFlatCustomVAs(threshStart, threshEnd, r.tint, 0)
+		r.setFlatCustomVAs01(threshStart, threshEnd)
 		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderGlowHorzKern.Load(), &r.opts)
-	}, &ebiten.BlendLighter)
+	}, false, &ebiten.BlendLighter)
 }
 
 // GlowDark2 is the "negative" version of [Renderer.Glow2](). Instead of using
@@ -164,9 +164,9 @@ func (r *Renderer) GlowDarkK(target *ebiten.Image, mask *ebiten.Image, ox, oy, t
 	}
 
 	r.applyKernel(target, mask, ox, oy, opts, func(downHorzTarget *ebiten.Image) {
-		r.setFlatCustomVAs(threshStart, threshEnd, r.tint, 0)
+		r.setFlatCustomVAs01(threshStart, threshEnd)
 		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderGlowDarkHorzKern.Load(), &r.opts)
-	}, &BlendMultiply)
+	}, false, &BlendMultiply)
 }
 
 // GlowColor2 is the color-similarity version of [Renderer.Glow2](). Instead of
@@ -238,8 +238,8 @@ func (r *Renderer) GlowColorK(target *ebiten.Image, mask *ebiten.Image, ox, oy f
 
 	r.applyKernel(target, mask, ox, oy, opts, func(downHorzTarget *ebiten.Image) {
 		r.opts.Uniforms["RGB"] = rgb
-		r.setFlatCustomVAs(threshStart, threshEnd, r.tint, 0)
+		r.setFlatCustomVAs01(threshStart, threshEnd)
 		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderGlowColorHorzKern.Load(), &r.opts)
 		delete(r.opts.Uniforms, "RGB")
-	}, &ebiten.BlendLighter)
+	}, false, &ebiten.BlendLighter)
 }

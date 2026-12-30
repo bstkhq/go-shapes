@@ -127,10 +127,12 @@ func (opts KernelOptions) scaling(warnings *Warnings) Flag {
 //     set during invocation.
 //   - The blend is BlendCopy. It can be changed, but then opts.clearOffscreen
 //     might need to be set to true.
+//   - The shader must not apply the renderer colors. The vertical blur does,
+//     using their alpha as intensity unless neutralIntensity is set.
 //
 // This function uses internal offscreen #0, plus #1 with downscaling. Target
 // and mask can be on the same image.
-func (r *Renderer) applyKernel(target *ebiten.Image, mask *ebiten.Image, ox, oy float32, opts KernelOptions, invokeShader func(downHorzTarget *ebiten.Image), blend *ebiten.Blend) {
+func (r *Renderer) applyKernel(target *ebiten.Image, mask *ebiten.Image, ox, oy float32, opts KernelOptions, invokeShader func(downHorzTarget *ebiten.Image), neutralIntensity bool, blend *ebiten.Blend) {
 	if !opts.Downscaling.valid() {
 		panic("invalid downscaling value")
 	}
@@ -142,7 +144,7 @@ func (r *Renderer) applyKernel(target *ebiten.Image, mask *ebiten.Image, ox, oy 
 	}
 
 	if opts.Downscaling == DownscaleNone {
-		r.applyKernelDirect(target, mask, ox, oy, opts, invokeShader, blend)
+		r.applyKernelDirect(target, mask, ox, oy, opts, invokeShader, neutralIntensity, blend)
 		return
 	}
 
@@ -178,7 +180,7 @@ func (r *Renderer) applyKernel(target *ebiten.Image, mask *ebiten.Image, ox, oy 
 	r.Scale(down, mask, 1, 1, 1.0/df32, scaling)
 
 	// apply effect
-	r.applyKernelOp(down, dkern, dkernHorz, dkernW64, dkernH64, downW64, downH64, opts, invokeShader)
+	r.applyKernelOp(down, dkern, dkernHorz, dkernW64, dkernH64, downW64, downH64, opts, invokeShader, neutralIntensity)
 
 	// upscale
 	if blend != nil {
@@ -193,7 +195,7 @@ func (r *Renderer) applyKernel(target *ebiten.Image, mask *ebiten.Image, ox, oy 
 	}
 }
 
-func (r *Renderer) applyKernelDirect(target, mask *ebiten.Image, ox, oy float32, opts KernelOptions, invokeShader func(horzTarget *ebiten.Image), blend *ebiten.Blend) {
+func (r *Renderer) applyKernelDirect(target, mask *ebiten.Image, ox, oy float32, opts KernelOptions, invokeShader func(horzTarget *ebiten.Image), neutralIntensity bool, blend *ebiten.Blend) {
 	horzKernelLen := opts.HorzKernel.Size()
 	ceilHRadius := float32(horzKernelLen)
 	ox32, oy32, w32, h32 := rectOriginSizeF32(mask.Bounds())
@@ -225,7 +227,9 @@ func (r *Renderer) applyKernelDirect(target, mask *ebiten.Image, ox, oy float32,
 	r.opts.Uniforms["Radius"] = opts.VertKernel.Radius()
 	r.opts.Uniforms["Kernel"] = gaussKernels[opts.VertKernel]
 	r.opts.Images[0] = tmp
+	r.setFlatCustomVA0(r.tint)
 	r.opts.Uniforms["Dir"] = dirVert
+	r.opts.Uniforms["NeutralIntensity"] = neutralIntensity
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDirKern.Load(), &r.opts)
 	r.opts.Images[0] = nil
 	clear(r.opts.Uniforms)
@@ -234,7 +238,7 @@ func (r *Renderer) applyKernelDirect(target, mask *ebiten.Image, ox, oy float32,
 	}
 }
 
-func (r *Renderer) applyKernelOp(down, dkern, dkernHorz *ebiten.Image, dkernW64, dkernH64, downW64, downH64 float64, opts KernelOptions, invokeShader func(downHorzTarget *ebiten.Image)) {
+func (r *Renderer) applyKernelOp(down, dkern, dkernHorz *ebiten.Image, dkernW64, dkernH64, downW64, downH64 float64, opts KernelOptions, invokeShader func(downHorzTarget *ebiten.Image), neutralIntensity bool) {
 	halfHorzMargin, halfVertMargin := float64(opts.HorzKernel.Radius()), float64(opts.VertKernel.Radius())
 
 	// apply horz kern shader
@@ -252,7 +256,9 @@ func (r *Renderer) applyKernelOp(down, dkern, dkernHorz *ebiten.Image, dkernW64,
 	r.setDstRectCoords(0, 0, float32(dkernW64)+2, float32(dkernH64)+2)
 	r.setSrcRectCoords(0, float32(-halfVertMargin), float32(dkernW64)+2, float32(downH64+halfVertMargin)+2)
 	r.opts.Images[0] = dkernHorz
+	r.setFlatCustomVA0(r.tint)
 	r.opts.Uniforms["Dir"] = dirVert
+	r.opts.Uniforms["NeutralIntensity"] = neutralIntensity
 	dkern.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDirKern.Load(), &r.opts)
 	r.opts.Images[0] = nil
 	clear(r.opts.Uniforms)

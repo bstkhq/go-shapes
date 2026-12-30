@@ -1,7 +1,8 @@
 //kage:unit pixels
 package main
 
-var Dir vec2 // (1, 0) for horizontal, (0, 1) for vertical
+var Dir vec2              // (1, 0) for horizontal, (0, 1) for vertical
+var NeutralIntensity bool // see dir.kage
 var Radius int
 var Kernel [16]float // 1D kernel, center and one side, since gaussian kernels are symmetrical
 
@@ -18,5 +19,10 @@ func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 		accColor += imageSrc0At(sourceCoords+Dir*float(radius)) * Kernel[abs(radius)]
 	}
 
-	return mix(accColor, color*accColor.a, customVAs[0])
+	tint := customVAs[0]
+	intensity := color.a
+	if NeutralIntensity {
+		intensity = 1.0
+	}
+	return mix(accColor*intensity, color*accColor.a, tint)
 }

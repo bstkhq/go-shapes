@@ -4,7 +4,8 @@ package main
 var Radius int
 var Kernel [16]float // 1D kernel, center and one side, since gaussian kernels are symmetrical
 
-func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
+// First pass only. Color is applied on the second (blur/dir_kern.kage).
+func Fragment(_ vec4, sourceCoords vec2, _ vec4, customVAs vec4) vec4 {
 	const MaxRadius = 15
 
 	startThreshold := customVAs[0]
@@ -21,7 +22,7 @@ func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 		accColor += multByDark(clr, startThreshold, endThreshold) * Kernel[abs(radius)]
 	}
 
-	return mix(accColor*color.a, color*accColor.a, customVAs[2])
+	return accColor
 }
 
 func multByDark(clr vec4, startThreshold, endThreshold float) vec4 {
