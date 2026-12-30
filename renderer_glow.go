@@ -212,11 +212,11 @@ func (r *Renderer) GlowColor2(target *ebiten.Image, mask *ebiten.Image, ox, oy f
 
 	r.opts.Uniforms["RGB"] = rgb
 	if horzRadius == 0 {
-		r.glowVert(shaderGlowColorHorz.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, &ebiten.BlendLighter)
+		r.glowVert(shaderGlowColorVert.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, &ebiten.BlendLighter)
 		clear(r.opts.Uniforms)
 		return
 	} else if vertRadius == 0 {
-		r.glowHorz(shaderGlowColorVert.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, &ebiten.BlendLighter)
+		r.glowHorz(shaderGlowColorHorz.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, &ebiten.BlendLighter)
 		clear(r.opts.Uniforms)
 		return
 	}
