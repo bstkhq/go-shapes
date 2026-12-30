@@ -29,6 +29,7 @@ const (
 var (
 	ColorBackground = color.RGBA{0, 1, 4, 255}
 	ColorPanel      = color.RGBA{30, 26, 52, 255}
+	ColorLightPanel = [4]float32{0.86, 0.83, 0.92, 1.0} // background for dark effects
 	ColorText       = [4]float32{1.0, 1.0, 1.0, 1.0}
 
 	ColorHoverHalo   = [2][4]float32{{0.55, 0.3, 0.55, 0.55}, {0.45, 0.4, 0.45, 0.45}} // top, bottom
@@ -69,7 +70,7 @@ func NewShowcase() *Showcase {
 		Pages: []Page{
 			pageShapesPoly(),
 			pageShapesCirc(),
-			// pageBlurAndGlows(),
+			pageBlurAndGlows(),
 			// pageColor(),
 			// pageProjectAndWarp(),
 			// pageTexturing(), // (Tiling, Noise, Masking, WaveLines)
@@ -126,9 +127,9 @@ func (s *Showcase) Update() error {
 
 	step := 0 // panel/page change
 	switch {
-	case inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft):
+	case inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft), inpututil.IsKeyJustPressed(ebiten.KeyPageUp):
 		step = -1
-	case inpututil.IsKeyJustPressed(ebiten.KeyArrowRight):
+	case inpututil.IsKeyJustPressed(ebiten.KeyArrowRight), inpututil.IsKeyJustPressed(ebiten.KeyPageDown):
 		step = +1
 	}
 
