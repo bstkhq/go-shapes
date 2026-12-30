@@ -6,7 +6,7 @@ import (
 
 // helper for glow effects.
 // this operation is affected by [Renderer.Tint].
-func (r *Renderer) glowDir(shader *ebiten.Shader, target *ebiten.Image, mask *ebiten.Image, ox, oy, radius, threshStart, threshEnd float32, dir [2]float32, blend *ebiten.Blend) {
+func (r *Renderer) glowDir(shader *ebiten.Shader, target *ebiten.Image, mask *ebiten.Image, ox, oy, radius, threshStart, threshEnd float32, dir [2]float32, neutralIntensity bool, blend ebiten.Blend) {
 	sox, soy, sw, sh := rectOriginSizeF32(mask.Bounds())
 	ceilRadius := ceilF32(radius)
 	marginX, marginY := ceilRadius*dir[0], ceilRadius*dir[1]
@@ -14,19 +14,16 @@ func (r *Renderer) glowDir(shader *ebiten.Shader, target *ebiten.Image, mask *eb
 	r.setSrcRectCoords(sox-marginX, soy-marginY, sox+sw+marginX, soy+sh+marginY)
 	r.setFlatCustomVAs(radius, threshStart, threshEnd, r.tint)
 
-	var memoBlend ebiten.Blend
-	if blend != nil {
-		memoBlend = r.opts.Blend
-		r.opts.Blend = *blend
-	}
+	preBlend := r.opts.Blend
+	r.opts.Blend = blend
 	r.opts.Images[0] = mask
 	r.opts.Uniforms["Dir"] = dir
+	r.opts.Uniforms["NeutralIntensity"] = neutralIntensity
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader, &r.opts)
 	r.opts.Images[0] = nil
 	delete(r.opts.Uniforms, "Dir")
-	if blend != nil {
-		r.opts.Blend = memoBlend
-	}
+	delete(r.opts.Uniforms, "NeutralIntensity")
+	r.opts.Blend = preBlend
 }
 
 // Glow2 draws a separable two-pass glow effect. Radiuses can't exceed 32.
@@ -58,10 +55,10 @@ func (r *Renderer) Glow2(target *ebiten.Image, mask *ebiten.Image, ox, oy, horzR
 	horzRadius = r.warnClampNonNegArgF32(horzRadius, 32, WarnRadiusClamped)
 	vertRadius = r.warnClampNonNegArgF32(vertRadius, 32, WarnRadiusClamped)
 	if horzRadius == 0 {
-		r.glowDir(shaderGlowDir.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, dirVert, &ebiten.BlendLighter)
+		r.glowDir(shaderGlowDir.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, dirVert, false, ebiten.BlendLighter)
 		return
 	} else if vertRadius == 0 {
-		r.glowDir(shaderGlowDir.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, dirHorz, &ebiten.BlendLighter)
+		r.glowDir(shaderGlowDir.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, dirHorz, false, ebiten.BlendLighter)
 		return
 	}
 
@@ -69,16 +66,18 @@ func (r *Renderer) Glow2(target *ebiten.Image, mask *ebiten.Image, ox, oy, horzR
 	w32, h32 := rectSizeF32(mask.Bounds())
 	h32 += 2.0 * ceilVertRadius
 	tmp, _ := r.getTemp(0, int(w32), int(h32), false)
-	preBlend := r.opts.Blend
-	r.opts.Blend = ebiten.BlendCopy
-	r.glowDir(shaderGlowDir.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, dirVert, nil)
 
+	// first pass, neutral
 	memo := r.tint
 	r.tint = 0.0
-	r.opts.Blend = ebiten.BlendLighter
-	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz)
-	r.opts.Blend = preBlend
+	r.glowDir(shaderGlowDir.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, dirVert, true, ebiten.BlendCopy)
 	r.tint = memo
+
+	// second pass, applying the color
+	preBlend := r.opts.Blend
+	r.opts.Blend = ebiten.BlendLighter
+	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz, false)
+	r.opts.Blend = preBlend
 }
 
 // GlowK is the fixed kernel version of [Renderer.Glow2](). See [KernelOptions]
@@ -125,10 +124,10 @@ func (r *Renderer) GlowDark2(target *ebiten.Image, mask *ebiten.Image, ox, oy fl
 	horzRadius = r.warnClampNonNegArgF32(horzRadius, 32, WarnRadiusClamped)
 	vertRadius = r.warnClampNonNegArgF32(vertRadius, 32, WarnRadiusClamped)
 	if horzRadius == 0 {
-		r.glowDir(shaderGlowDarkDir.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, dirVert, &BlendMultiply)
+		r.glowDir(shaderGlowDarkDir.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, dirVert, false, BlendMultiply)
 		return
 	} else if vertRadius == 0 {
-		r.glowDir(shaderGlowDarkDir.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, dirHorz, &BlendMultiply)
+		r.glowDir(shaderGlowDarkDir.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, dirHorz, false, BlendMultiply)
 		return
 	}
 
@@ -136,16 +135,18 @@ func (r *Renderer) GlowDark2(target *ebiten.Image, mask *ebiten.Image, ox, oy fl
 	w32, h32 := rectSizeF32(mask.Bounds())
 	h32 += 2.0 * ceilVertRadius
 	tmp, _ := r.getTemp(0, int(w32), int(h32), false)
-	preBlend := r.opts.Blend
-	r.opts.Blend = ebiten.BlendCopy
-	r.glowDir(shaderGlowDarkDir.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, dirVert, nil)
 
+	// first pass, neutral
 	memo := r.tint
 	r.tint = 0.0
-	r.opts.Blend = BlendMultiply
-	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz)
-	r.opts.Blend = preBlend
+	r.glowDir(shaderGlowDarkDir.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, dirVert, true, ebiten.BlendCopy)
 	r.tint = memo
+
+	// second pass, applying the color
+	preBlend := r.opts.Blend
+	r.opts.Blend = BlendMultiply
+	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz, false)
+	r.opts.Blend = preBlend
 }
 
 // GlowDarkK is the fixed kernel version of [Renderer.GlowDark2](). See
@@ -193,11 +194,11 @@ func (r *Renderer) GlowColor2(target *ebiten.Image, mask *ebiten.Image, ox, oy f
 
 	r.opts.Uniforms["RGB"] = rgb
 	if horzRadius == 0 {
-		r.glowDir(shaderGlowColorDir.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, dirVert, &ebiten.BlendLighter)
+		r.glowDir(shaderGlowColorDir.Load(), target, mask, ox, oy, vertRadius, threshStart, threshEnd, dirVert, false, ebiten.BlendLighter)
 		clear(r.opts.Uniforms)
 		return
 	} else if vertRadius == 0 {
-		r.glowDir(shaderGlowColorDir.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, dirHorz, &ebiten.BlendLighter)
+		r.glowDir(shaderGlowColorDir.Load(), target, mask, ox, oy, horzRadius, threshStart, threshEnd, dirHorz, false, ebiten.BlendLighter)
 		clear(r.opts.Uniforms)
 		return
 	}
@@ -206,17 +207,19 @@ func (r *Renderer) GlowColor2(target *ebiten.Image, mask *ebiten.Image, ox, oy f
 	w32, h32 := rectSizeF32(mask.Bounds())
 	h32 += 2.0 * ceilVertRadius
 	tmp, _ := r.getTemp(0, int(w32), int(h32), false)
-	preBlend := r.opts.Blend
-	r.opts.Blend = ebiten.BlendCopy
-	r.glowDir(shaderGlowColorDir.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, dirVert, nil)
-	clear(r.opts.Uniforms)
 
+	// first pass, neutral
 	memo := r.tint
 	r.tint = 0.0
-	r.opts.Blend = ebiten.BlendLighter
-	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz)
-	r.opts.Blend = preBlend
+	r.glowDir(shaderGlowColorDir.Load(), tmp, mask, 0, ceilVertRadius, vertRadius, threshStart, threshEnd, dirVert, true, ebiten.BlendCopy)
 	r.tint = memo
+	clear(r.opts.Uniforms)
+
+	// second pass, applying the color
+	preBlend := r.opts.Blend
+	r.opts.Blend = ebiten.BlendLighter
+	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz, false)
+	r.opts.Blend = preBlend
 }
 
 // GlowColorK is the fixed kernel version of [Renderer.GlowColor2](). See

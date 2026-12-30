@@ -61,10 +61,10 @@ func (r *Renderer) Blur2(target *ebiten.Image, mask *ebiten.Image, ox, oy, horzR
 	horzRadius = r.warnClampNonNegArgF32(horzRadius, 32, WarnRadiusClamped)
 	vertRadius = r.warnClampNonNegArgF32(vertRadius, 32, WarnRadiusClamped)
 	if horzRadius == 0 {
-		r.blurDir(target, mask, ox, oy, vertRadius, dirVert)
+		r.blurDir(target, mask, ox, oy, vertRadius, dirVert, true)
 		return
 	} else if vertRadius == 0 {
-		r.blurDir(target, mask, ox, oy, horzRadius, dirHorz)
+		r.blurDir(target, mask, ox, oy, horzRadius, dirHorz, true)
 		return
 	}
 
@@ -76,10 +76,10 @@ func (r *Renderer) Blur2(target *ebiten.Image, mask *ebiten.Image, ox, oy, horzR
 	r.opts.Blend = ebiten.BlendCopy
 	memo := r.tint
 	r.tint = 0.0
-	r.blurDir(tmp, mask, 0, ceilVertRadius, vertRadius, dirVert)
+	r.blurDir(tmp, mask, 0, ceilVertRadius, vertRadius, dirVert, true)
 	r.opts.Blend = preBlend
 	r.tint = memo
-	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz)
+	r.blurDir(target, tmp, ox, oy-ceilVertRadius, horzRadius, dirHorz, true)
 }
 
 // directions for blurDir and glowDir
@@ -89,7 +89,7 @@ var (
 )
 
 // This operation is affected by [Renderer.Tint].
-func (r *Renderer) blurDir(target *ebiten.Image, mask *ebiten.Image, ox, oy, radius float32, dir [2]float32) {
+func (r *Renderer) blurDir(target *ebiten.Image, mask *ebiten.Image, ox, oy, radius float32, dir [2]float32, neutralIntensity bool) {
 	sox, soy, sw, sh := rectOriginSizeF32(mask.Bounds())
 	ceilRadius := ceilF32(radius)
 	marginX, marginY := ceilRadius*dir[0], ceilRadius*dir[1]
@@ -99,9 +99,11 @@ func (r *Renderer) blurDir(target *ebiten.Image, mask *ebiten.Image, ox, oy, rad
 
 	r.opts.Images[0] = mask
 	r.opts.Uniforms["Dir"] = dir
+	r.opts.Uniforms["NeutralIntensity"] = neutralIntensity
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDir.Load(), &r.opts)
 	r.opts.Images[0] = nil
 	delete(r.opts.Uniforms, "Dir")
+	delete(r.opts.Uniforms, "NeutralIntensity")
 }
 
 // BlurK is the fixed kernel version of [Renderer.Blur2](). See [KernelOptions]

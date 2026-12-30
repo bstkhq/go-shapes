@@ -3,6 +3,10 @@ package main
 
 var Dir vec2 // (1, 0) for horizontal, (0, 1) for vertical
 
+// Glows use color.a as their intensity. With two passes, the first one must be
+// neutral (this flag and tint 0), or the second would blur the color too.
+var NeutralIntensity bool
+
 func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 	const MaxRadius = 32.0
 
@@ -11,11 +15,16 @@ func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 	endThreshold := customVAs[2]
 	tint := customVAs[3]
 
+	intensity := color.a
+	if NeutralIntensity {
+		intensity = 1.0
+	}
+
 	sigma := radius / 3.0
 	sigma2 := 2.0 * sigma * sigma
 	if sigma2 <= 0.001 {
 		accColor := multByLight(imageSrc0At(sourceCoords), startThreshold, endThreshold)
-		return mix(accColor*color.a, color*accColor.a, tint)
+		return mix(accColor*intensity, color*accColor.a, tint)
 	}
 
 	var accColor vec4
@@ -34,7 +43,7 @@ func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 	}
 
 	accColor /= accWeight
-	return mix(accColor*color.a, color*accColor.a, tint)
+	return mix(accColor*intensity, color*accColor.a, tint)
 }
 
 func multByLight(clr vec4, startThreshold, endThreshold float) vec4 {

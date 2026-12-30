@@ -3,17 +3,26 @@ package main
 
 var Dir vec2 // (1, 0) for horizontal, (0, 1) for vertical
 
+// Blurs only use color.a for the tint, so their intensity is always neutral.
+// But this is also the second pass of glows, which use color.a as intensity.
+var NeutralIntensity bool
+
 func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 	const MaxRadius = 32.0
 
 	radius := customVAs[0]
 	tint := customVAs[1]
 
+	intensity := color.a
+	if NeutralIntensity {
+		intensity = 1.0
+	}
+
 	sigma := radius / 3.0
 	sigma2 := 2.0 * sigma * sigma
 	if sigma2 <= 0.001 {
 		accColor := imageSrc0At(sourceCoords)
-		return mix(accColor, color*accColor.a, tint)
+		return mix(accColor*intensity, color*accColor.a, tint)
 	}
 
 	var accColor vec4
@@ -31,5 +40,5 @@ func Fragment(_ vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 	}
 
 	accColor /= accWeight
-	return mix(accColor, color*accColor.a, tint)
+	return mix(accColor*intensity, color*accColor.a, tint)
 }
