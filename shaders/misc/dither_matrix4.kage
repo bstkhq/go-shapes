@@ -11,7 +11,12 @@ func Fragment(targetCoords vec4, sourceCoords vec2, color vec4, customVAs vec4) 
 	srcClrMix := customVAs[3]
 
 	sample := imageSrc0UnsafeAt(sourceCoords)
-	luminance := dot(sample.rgb, vec3(0.299, 0.587, 0.114)) // * sample.a
+	if sample.a == 0 {
+		return vec4(0) // avoid 0/0 when unpremultiplying
+	}
+	// undo the premultiplied alpha, it's applied to the output later
+	rgb := sample.rgb / sample.a
+	luminance := dot(rgb, vec3(0.299, 0.587, 0.114))
 
 	relTargetCoords := targetCoords.xy - imageDstOrigin() - offset
 	x := int(relTargetCoords.x) & 0b11 // >> 2
@@ -21,6 +26,6 @@ func Fragment(targetCoords vec4, sourceCoords vec2, color vec4, customVAs vec4) 
 	ditherIndex := clamp(int(floor(ditherLvl)), 0, NumColors-1)
 	out := Colors[ditherIndex]
 	out = mix(out, out*color, triClrMix)
-	out.rgb = mix(out.rgb, out.rgb*sample.rgb, srcClrMix)
+	out.rgb = mix(out.rgb, out.rgb*rgb, srcClrMix)
 	return out * sample.a
 }

@@ -69,6 +69,7 @@ func (r *Renderer) ColorizeByLightness(target, source *ebiten.Image, opts Gradie
 	if fromLightness > toLightness {
 		fromLightness, toLightness = toLightness, fromLightness
 		from, to = to, from
+		opts.Bias = -opts.Bias
 	}
 	r.opts.Uniforms["From"] = from
 	r.opts.Uniforms["To"] = to
