@@ -53,20 +53,3 @@ func normalizeRect[T int | float32](ox, oy, w, h T) (T, T, T, T) {
 	}
 	return ox, oy, w, h
 }
-
-func rightBorder(bounds image.Rectangle, borderSize int) image.Rectangle {
-	bounds.Min.X = bounds.Max.X - borderSize
-	return bounds
-}
-
-func bottomBorder(bounds image.Rectangle, borderSize int) image.Rectangle {
-	bounds.Min.Y = bounds.Max.Y - borderSize
-	return bounds
-}
-
-// right border without overlapping the bottom
-func clockwiseRightBorder(bounds image.Rectangle, borderSize int) image.Rectangle {
-	bounds = rightBorder(bounds, borderSize)
-	bounds.Max.Y -= borderSize
-	return bounds
-}

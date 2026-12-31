@@ -1,0 +1,21 @@
+//kage:unit pixels
+package main
+
+// Halves the size with a tent filter: the weights go down with the distance, so
+// each axis of the 4x4 window uses 1-3-3-1. It's steadier than a box filter
+// (2x2 average) when the source moves.
+func Fragment(_ vec4, sourceCoords vec2, _ vec4) vec4 {
+	weights := vec4(1, 3, 3, 1) / 8
+
+	// at half size, sourceCoords falls near integer coords, the corner between
+	// 4 source pixels. Being slightly to one side or the other doesn't affect
+	// the result, since the offsets (+/-0.5 and +/-1.5) lead to pixel centers
+	var acc vec4
+	for y := 0; y < 4; y += 1 {
+		for x := 0; x < 4; x += 1 {
+			offset := vec2(float(x), float(y)) - vec2(1.5)
+			acc += imageSrc0At(sourceCoords+offset) * weights[x] * weights[y]
+		}
+	}
+	return acc
+}

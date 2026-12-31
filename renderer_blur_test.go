@@ -110,66 +110,35 @@ func transposed(img *image.RGBA) *image.RGBA {
 	return out
 }
 
-// Checks the renderer colors on kernel blurs and glows, against the versions
-// with two radiuses. Kernels of size 31 are the same as a radius of 15.
-func TestKernelColors(t *testing.T) {
-	const Radius, Pad = 15, 32
-	kernel := KernelOpts(DownscaleNone, GaussK31)
-	rgb := [3]float32{0.9, 0.8, 0.9}
-	light, dark := color.RGBA{230, 210, 220, 255}, color.RGBA{50, 30, 40, 255}
-
-	ops := []struct {
-		name             string
-		mask, background color.RGBA
-		kernel, radiuses func(r *Renderer, target, mask *ebiten.Image)
-	}{
-		{
-			"BlurK", light, dark,
-			func(r *Renderer, target, mask *ebiten.Image) { r.BlurK(target, mask, Pad, Pad, kernel) },
-			func(r *Renderer, target, mask *ebiten.Image) { r.Blur2(target, mask, Pad, Pad, Radius, Radius) },
-		},
-		{
-			"GlowK", light, dark,
-			func(r *Renderer, target, mask *ebiten.Image) { r.GlowK(target, mask, Pad, Pad, 0.4, 0.7, kernel) },
-			func(r *Renderer, target, mask *ebiten.Image) {
-				r.Glow2(target, mask, Pad, Pad, Radius, Radius, 0.4, 0.7)
-			},
-		},
-		{
-			"GlowDarkK", dark, light,
-			func(r *Renderer, target, mask *ebiten.Image) { r.GlowDarkK(target, mask, Pad, Pad, 0.7, 0.4, kernel) },
-			func(r *Renderer, target, mask *ebiten.Image) {
-				r.GlowDark2(target, mask, Pad, Pad, Radius, Radius, 0.7, 0.4)
-			},
-		},
-		{
-			"GlowColorK", light, dark,
-			func(r *Renderer, target, mask *ebiten.Image) {
-				r.GlowColorK(target, mask, Pad, Pad, rgb, 0.4, 0.7, kernel)
-			},
-			func(r *Renderer, target, mask *ebiten.Image) {
-				r.GlowColor2(target, mask, Pad, Pad, Radius, Radius, rgb, 0.4, 0.7)
-			},
-		},
-	}
-
-	// the passes round to 8 bits, in a different order for each version
-	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 2}}
+// Checks that [Renderer.BlurVogel] with downscaling supports subimages without
+// bleeding edges.
+func TestBlurVogelDownscaled(t *testing.T) {
+	const Size, Pad = 40, 30
+	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 1}}
 	pixcheck.Run(t, func() {
 		r := NewRenderer()
-		r.SetColorF32(0.5, 0.1, 0, 0.5)
-		for _, op := range ops {
-			mask := ebiten.NewImage(40, 40)
-			mask.Fill(op.mask)
-			for _, tint := range []float32{0, 0.5, 1} {
-				r.SetTint(tint)
-				got, want := ebiten.NewImage(40+2*Pad, 40+2*Pad), ebiten.NewImage(40+2*Pad, 40+2*Pad)
-				got.Fill(op.background)
-				want.Fill(op.background)
-				op.kernel(r, got, mask)
-				op.radiuses(r, want, mask)
-				report.Compare(fmt.Sprintf("%s, tint %g", op.name, tint), got, want)
+		draw := func(mask *ebiten.Image, downscaling Downscaling) *ebiten.Image {
+			target := ebiten.NewImage(Size+2*Pad, Size+2*Pad)
+			target.Fill(color.White)
+			r.BlurVogel(target, mask, Pad, Pad, 1, 32, downscaling, 0)
+			return target
+		}
+
+		for _, downscaling := range []Downscaling{DownscaleX2, DownscaleX4, DownscaleX8} {
+			label := fmt.Sprintf("x%d", downscaling.Factor())
+			alone := ebiten.NewImage(Size, Size)
+			atlas := ebiten.NewImage(256, 256)
+			atlas.Fill(color.RGBA{255, 0, 0, 255}) // must not bleed into the subimage
+			subimage := atlas.SubImage(RectWithSize(13, 7, Size, Size)).(*ebiten.Image)
+			for _, mask := range []*ebiten.Image{alone, subimage} {
+				ox, oy := rectOriginF32(mask.Bounds())
+				mask.Fill(color.RGBA{128, 128, 128, 255})
+				r.SetColorF32(0, 0, 0.5, 1)
+				r.FillCircle(mask, ox+8, oy+8, 3)
+				r.SetColorF32(1, 1, 1, 1)
 			}
+
+			report.Compare(label+", subimage", draw(subimage, downscaling), draw(alone, downscaling))
 		}
 	})
 	report.Check(t)

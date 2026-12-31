@@ -1,0 +1,41 @@
+//kage:unit pixels
+package main
+
+const (
+	KindLight = 0
+	KindDark  = 1
+	KindColor = 2
+)
+
+var Kind int
+var RGB vec3 // only for KindColor
+
+// Halves the size with a box filter (2x2 average), applying the glow threshold
+// to each source pixel first. Averaging first would dim small lights, and they
+// could lose their glow.
+func Fragment(_ vec4, sourceCoords vec2, _ vec4, customVAs vec4) vec4 {
+	startThreshold := customVAs[0]
+	endThreshold := customVAs[1]
+
+	// at half size, sourceCoords falls near integer coords, the corner between
+	// 4 source pixels. Being slightly to one side or the other doesn't affect
+	// the result, since the offsets (+/-0.5) lead to pixel centers
+	lo, hi := sourceCoords-vec2(0.5), sourceCoords+vec2(0.5)
+	acc := threshold(imageSrc0At(lo), startThreshold, endThreshold)
+	acc += threshold(imageSrc0At(vec2(hi.x, lo.y)), startThreshold, endThreshold)
+	acc += threshold(imageSrc0At(vec2(lo.x, hi.y)), startThreshold, endThreshold)
+	acc += threshold(imageSrc0At(hi), startThreshold, endThreshold)
+	return acc / 4
+}
+
+func threshold(clr vec4, start, end float) vec4 {
+	if Kind == KindColor {
+		similarity := 1.0 - (distance(clr.rgb, RGB) / 1.73205)
+		return clr * smoothstep(start, end, similarity)
+	}
+	luminance := dot(clr.rgb, vec3(0.299, 0.587, 0.114))
+	if Kind == KindDark {
+		return clr * smoothstep(-start, -end, -luminance)
+	}
+	return clr * smoothstep(start, end, luminance)
+}

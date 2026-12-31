@@ -1,8 +1,6 @@
 package shapes
 
 import (
-	"math"
-
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
@@ -75,12 +73,11 @@ var gaussKernels = gaussSig3Kernels
 // KernelOptions are used in kernel-based blurs and glows. These are multi-pass
 // operations with fixed radiuses and configurable [Downscaling].
 type KernelOptions struct {
-	Downscaling    Downscaling
-	HorzKernel     GaussKernel
-	VertKernel     GaussKernel
-	clearOffscreen bool
+	Downscaling Downscaling
+	HorzKernel  GaussKernel
+	VertKernel  GaussKernel
 
-	// Scaling selects the filter for the scaling steps. It can only be set to
+	// Scaling selects the filter for the final upscaling. It can only be set to
 	// [Bilinear] or [Bicubic]. If unset, it's automatically chosen based on
 	// Downscaling: Bicubic at [DownscaleX8] and above, Bilinear otherwise.
 	//
@@ -117,22 +114,44 @@ func (opts KernelOptions) scaling(warnings *Warnings) Flag {
 	return mapBool(opts.Downscaling.Factor() >= 8, Bilinear, Bicubic)
 }
 
-// Internal function used by BlurK, GlowK and GlowColorK. It downscales the
-// mask, applies a custom horizontal kernel shader, then a standard vertical
-// blur shader, and upscales the result back, optionally with a custom blend.
+// kernelEffect is a helper for applyKernel, containing shaders and parameters
+// for the different steps of the process. See [Renderer.applyKernel]() for more
+// details.
+type kernelEffect struct {
+	// Shaders for the first pass. Only one is used, depending on downscaling:
+	//   - Without downscaling: firstPassHorz is used. It must apply the effect
+	//     and the horizontal blur.
+	//   - With downscaling: firstPassHalving is used. It must apply the effect
+	//     and halve the size. applyKernel does the horizontal blur later.
+	//
+	// Renderer colors are not the responsibility of the first pass. The
+	// vertical blur applies them automatically, based on the tint and
+	// alphaAsIntensity.
+	firstPassHorz    *shaderRef
+	firstPassHalving *shaderRef // can be nil for default halving
+
+	// sets custom VAs and uniforms for both shaders, except for Radius and
+	// Kernel, which are always set on horizontal blurs
+	setFirstPassParams func()
+
+	blend *ebiten.Blend // nil to use the current one
+
+	// use the renderer's alpha as the effect intensity, even if the tint is 0
+	alphaAsIntensity bool
+}
+
+// Internal function used by BlurK, GlowK, GlowDarkK and GlowColorK. The passes
+// are:
+//   - Without downscaling: horizontal blur, vertical blur.
+//   - With downscaling: halve the size one or more times, horizontal blur,
+//     vertical blur, upscale.
 //
-// At invokeShader:
-//   - KernelLen and Kernel uniforms have been set, as well as the downscaled
-//     source image as Image[0], but other uniforms and custom VAs have to be
-//     set during invocation.
-//   - The blend is BlendCopy. It can be changed, but then opts.clearOffscreen
-//     might need to be set to true.
-//   - The shader must not apply the renderer colors. The vertical blur does,
-//     using their alpha as intensity unless neutralIntensity is set.
+// The effect is applied during the first pass. Renderer colors are applied
+// during the vertical blur.
 //
 // This function uses internal offscreen #0, plus #1 with downscaling. Target
 // and mask can be on the same image.
-func (r *Renderer) applyKernel(target *ebiten.Image, mask *ebiten.Image, ox, oy float32, opts KernelOptions, invokeShader func(downHorzTarget *ebiten.Image), neutralIntensity bool, blend *ebiten.Blend) {
+func (r *Renderer) applyKernel(target, mask *ebiten.Image, ox, oy float32, opts KernelOptions, effect kernelEffect) {
 	if !opts.Downscaling.valid() {
 		panic("invalid downscaling value")
 	}
@@ -143,121 +162,129 @@ func (r *Renderer) applyKernel(target *ebiten.Image, mask *ebiten.Image, ox, oy 
 		return
 	}
 
-	if opts.Downscaling == DownscaleNone {
-		r.applyKernelDirect(target, mask, ox, oy, opts, invokeShader, neutralIntensity, blend)
-		return
-	}
-
-	// measures
-	df := opts.Downscaling.Factor()
-	maskW64, maskH64 := rectSizeF64(mask.Bounds())
-	downW64, downH64 := maskW64/float64(df), maskH64/float64(df)
-	halfHorzMargin, halfVertMargin := float64(opts.HorzKernel.Radius()), float64(opts.VertKernel.Radius())
-	dkernW64, dkernH64 := downW64+halfHorzMargin+halfHorzMargin, downH64+halfVertMargin+halfVertMargin
-
-	// get offscreens and smart clears
-	downImgWidth, downImgHeight := math.Ceil(downW64)+2, math.Ceil(downH64)+2
-	dkernImgWidth, dkernImgHeight := math.Ceil(dkernW64)+2, math.Ceil(dkernH64)+2
-	dkern, _ := r.getTemp(0, int(dkernImgWidth), int(dkernImgHeight), false)            // get first as the biggest offscreen
-	down, _ := r.getTemp(0, int(downImgWidth), int(downImgHeight), opts.clearOffscreen) // shared with dkern
-	dkernHorz, _ := r.getTemp(1, int(dkernImgWidth), int(downImgHeight), false)
 	preBlend := r.opts.Blend
-	r.opts.Blend = ebiten.BlendClear
-	r.StrokeIntRect(down, down.Bounds(), 2, 0)
-	r.FillIntRect(dkern, clockwiseRightBorder(dkern.Bounds(), 1), 0) // *
-	r.FillIntRect(dkern, bottomBorder(dkern.Bounds(), 1), 0)
-	r.FillIntRect(dkernHorz, clockwiseRightBorder(dkernHorz.Bounds(), 1), 0)
-	r.FillIntRect(dkernHorz, bottomBorder(dkernHorz.Bounds(), 1), 0)
-	// * Notice that technically dkern content could be overwritten by operations
-	//   on 'down' after the clear, but since kernels can't be zero and 'down' already
-	//   has 1 pixel margins, this won't happen in practice. Otherwise the clear should
-	//   be delayed until after the horz kernel application
+	targetBlend := preBlend
+	if effect.blend != nil {
+		targetBlend = *effect.blend
+	}
+	horzRadius, vertRadius := opts.HorzKernel.Radius(), opts.VertKernel.Radius()
 
-	// downscaling
 	r.opts.Blend = ebiten.BlendCopy
-	df32 := float32(df)
-	scaling := opts.scaling(&r.Warnings)
-	r.Scale(down, mask, 1, 1, 1.0/df32, scaling)
+	effect.setFirstPassParams()
+	if opts.Downscaling == DownscaleNone {
+		w, h := rectSize(mask.Bounds())
+		horz, _ := r.getTemp(0, w+horzRadius*2, h, false)
+		r.drawHorzKernel(horz, mask, opts.HorzKernel, effect.firstPassHorz)
 
-	// apply effect
-	r.applyKernelOp(down, dkern, dkernHorz, dkernW64, dkernH64, downW64, downH64, opts, invokeShader, neutralIntensity)
-
-	// upscale
-	if blend != nil {
-		r.opts.Blend = *blend
+		r.opts.Blend = targetBlend
+		r.drawVertKernel(target, horz, ox-float32(horzRadius), oy-float32(vertRadius), opts.VertKernel, effect.alphaAsIntensity)
 	} else {
-		r.opts.Blend = preBlend
+		down := r.downscaleToTemp(mask, opts.Downscaling, effect.firstPassHalving)
+		w, h := rectSize(down.Bounds())
+		horz, _ := r.getTemp(1, w+horzRadius*2, h, false)
+		r.setHorzBlurParams()
+		r.drawHorzKernel(horz, down, opts.HorzKernel, &shaderBlurDirKern)
+		// offscreen #0 can be reused, since down has already been drawn to horz
+		vert, _ := r.getTemp(0, w+horzRadius*2, h+vertRadius*2, false)
+		r.drawVertKernel(vert, horz, 0, 0, opts.VertKernel, effect.alphaAsIntensity)
+
+		r.opts.Blend = targetBlend
+		df := opts.Downscaling.Factor()
+		padX, padY := (horzRadius+1)*df, (vertRadius+1)*df // +1 for the margin of downscaleToTemp
+		r.Scale(target, vert, ox-float32(padX), oy-float32(padY), float32(df), opts.scaling(&r.Warnings))
 	}
-	fx, fy := ox+-df32-float32(halfHorzMargin)*df32, oy+-df32-float32(halfVertMargin)*df32
-	r.Scale(target, dkern, fx, fy, df32, scaling)
-	if blend != nil {
-		r.opts.Blend = preBlend
-	}
+	r.opts.Blend = preBlend
+	clear(r.opts.Uniforms)
 }
 
-func (r *Renderer) applyKernelDirect(target, mask *ebiten.Image, ox, oy float32, opts KernelOptions, invokeShader func(horzTarget *ebiten.Image), neutralIntensity bool, blend *ebiten.Blend) {
-	ceilHRadius := float32(opts.HorzKernel.Radius())
-	ox32, oy32, w32, h32 := rectOriginSizeF32(mask.Bounds())
-	w32 += ceilHRadius + ceilHRadius
-	tmp, _ := r.getTemp(0, int(w32), int(h32), opts.clearOffscreen)
+// downscaleToTemp draws a smaller version of the mask on offscreen #0 and
+// returns it. The result has a 1px margin on each side, because the tent filter
+// used for downscaling can spread the mask by 1 pixel.
+//
+// Downscaling is a multi-step process, halving the size on each step. This is
+// required to avoid flickering and preserve lightness levels.
+//
+// This function is mainly used by [Renderer.applyKernel]() for the halvings.
+// firstPassHalving is the shader from [kernelEffect], and setFirstPassParams
+// must be called before this function. If firstPassHalving is nil, the default
+// halving is bilinear. BlurVogel also uses this function, always with nil.
+//
+// This function uses internal offscreen #0, plus #1 above [DownscaleX2]. The
+// offscreens can be dirty, since each step overwrites the whole area it uses.
+func (r *Renderer) downscaleToTemp(mask *ebiten.Image, downscaling Downscaling, firstPassHalving *shaderRef) *ebiten.Image {
 	preBlend := r.opts.Blend
-
-	// apply horz kern shader
-	r.setDstRectCoords(0, 0, w32, h32)
-	sx := ox32 - ceilHRadius
-	r.setSrcRectCoords(sx, oy32, sx+w32, oy32+h32)
 	r.opts.Blend = ebiten.BlendCopy
-	r.opts.Images[0] = mask
-	r.opts.Uniforms["Radius"] = opts.HorzKernel.Radius()
-	r.opts.Uniforms["Kernel"] = gaussKernels[opts.HorzKernel]
-	invokeShader(tmp) // set VAs, more uniforms, invoke shader and clear(r.opts.Uniforms) if needed
 
-	ceilVRadius := float32(opts.VertKernel.Radius())
-	dx := ox - ceilHRadius
-	r.setDstRectCoords(dx, oy-ceilVRadius, dx+w32, oy+h32+ceilVRadius)
-	r.setSrcRectCoords(0, -ceilVRadius, w32, h32+ceilVRadius)
-
-	if blend != nil {
-		r.opts.Blend = *blend
-	} else {
-		r.opts.Blend = preBlend
+	w, h := rectSize(mask.Bounds()) // from here on, without margins
+	source, sourceMargin, shader := mask, 0, firstPassHalving
+	if shader == nil {
+		shader = &shaderBilinear
+		r.setFlatCustomVAs(1, 1, 0, 0) // same as Scale at 0.5
 	}
-	r.opts.Uniforms["Radius"] = opts.VertKernel.Radius()
-	r.opts.Uniforms["Kernel"] = gaussKernels[opts.VertKernel]
-	r.opts.Images[0] = tmp
+	for stepsLeft := int(downscaling); stepsLeft > 0; stepsLeft -= 1 {
+		// the tent filter reads 1 pixel beyond each 2x2 block, so the edges of
+		// the mask can spread by 1 pixel. the 1px margin prevents cutting them
+		w, h = (w+1)/2, (h+1)/2
+		halfW, halfH := w+2, h+2
+		half, _ := r.getTemp((stepsLeft-1)%2, halfW, halfH, false)
+
+		// the mask starts at sourceMargin in the source. half starts with its
+		// margin, which corresponds to the 2 source pixels before the mask
+		sx, sy := rectOriginF32(source.Bounds())
+		sx, sy = sx+float32(sourceMargin-2), sy+float32(sourceMargin-2)
+		r.setDstRectCoords(0, 0, float32(halfW), float32(halfH))
+		r.setSrcRectCoords(sx, sy, sx+float32(halfW*2), sy+float32(halfH*2))
+		r.opts.Images[0] = source
+		half.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader.Load(), &r.opts)
+
+		source, sourceMargin, shader = half, 1, &shaderDownscaleTent
+	}
+	r.opts.Images[0] = nil
+	r.opts.Blend = preBlend
+	return source
+}
+
+// setHorzBlurParams sets the parameters of shaderBlurDirKern for a horizontal
+// blur that doesn't apply the renderer colors.
+func (r *Renderer) setHorzBlurParams() {
+	r.setFlatCustomVA0(0) // no tint
+	r.opts.Uniforms["Dir"] = dirHorz
+	r.opts.Uniforms["NeutralIntensity"] = true
+}
+
+// drawHorzKernel draws the source with a horizontal blur. The target must have
+// the size of the source plus the kernel radius on the left and right. Other
+// than Radius and Kernel, the shader parameters must be already set.
+func (r *Renderer) drawHorzKernel(target, source *ebiten.Image, kernel GaussKernel, shader *shaderRef) {
+	w, h := rectSizeF32(target.Bounds())
+	sx, sy := rectOriginF32(source.Bounds())
+	sx -= float32(kernel.Radius())
+	r.setDstRectCoords(0, 0, w, h)
+	r.setSrcRectCoords(sx, sy, sx+w, sy+h)
+	r.opts.Images[0] = source
+	r.opts.Uniforms["Radius"] = kernel.Radius()
+	r.opts.Uniforms["Kernel"] = gaussKernels[kernel]
+	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shader.Load(), &r.opts)
+	r.opts.Images[0] = nil
+}
+
+// drawVertKernel draws the source with a vertical blur, applying the renderer
+// colors.
+//
+// The blur extends the source by the kernel radius above and below, so the
+// target should have enough space for the extended area. Otherwise, the result
+// will be cut. (ox, oy) is the top left corner of the extended area.
+func (r *Renderer) drawVertKernel(target, source *ebiten.Image, ox, oy float32, kernel GaussKernel, alphaAsIntensity bool) {
+	radius := float32(kernel.Radius())
+	sx, sy, w, h := rectOriginSizeF32(source.Bounds())
+	r.setDstRectCoords(ox, oy, ox+w, oy+h+radius*2)
+	r.setSrcRectCoords(sx, sy-radius, sx+w, sy+h+radius)
 	r.setFlatCustomVA0(r.tint)
+	r.opts.Images[0] = source
+	r.opts.Uniforms["Radius"] = kernel.Radius()
+	r.opts.Uniforms["Kernel"] = gaussKernels[kernel]
 	r.opts.Uniforms["Dir"] = dirVert
-	r.opts.Uniforms["NeutralIntensity"] = neutralIntensity
+	r.opts.Uniforms["NeutralIntensity"] = !alphaAsIntensity
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDirKern.Load(), &r.opts)
 	r.opts.Images[0] = nil
-	clear(r.opts.Uniforms)
-	if blend != nil {
-		r.opts.Blend = preBlend
-	}
-}
-
-func (r *Renderer) applyKernelOp(down, dkern, dkernHorz *ebiten.Image, dkernW64, dkernH64, downW64, downH64 float64, opts KernelOptions, invokeShader func(downHorzTarget *ebiten.Image), neutralIntensity bool) {
-	halfHorzMargin, halfVertMargin := float64(opts.HorzKernel.Radius()), float64(opts.VertKernel.Radius())
-
-	// apply horz kern shader
-	r.setDstRectCoords(0, 0, float32(dkernW64)+2, float32(downH64)+2)
-	r.setSrcRectCoords(float32(-halfHorzMargin), float32(0), float32(downW64+halfHorzMargin)+2, float32(downH64)+2)
-	r.opts.Blend = ebiten.BlendCopy
-	r.opts.Images[0] = down
-	r.opts.Uniforms["Radius"] = opts.HorzKernel.Radius()
-	r.opts.Uniforms["Kernel"] = gaussKernels[opts.HorzKernel]
-	invokeShader(dkernHorz) // set VAs, more uniforms, invoke shader and clear(r.opts.Uniforms) if needed
-
-	// apply vert blur kern
-	r.opts.Uniforms["Radius"] = opts.VertKernel.Radius()
-	r.opts.Uniforms["Kernel"] = gaussKernels[opts.VertKernel]
-	r.setDstRectCoords(0, 0, float32(dkernW64)+2, float32(dkernH64)+2)
-	r.setSrcRectCoords(0, float32(-halfVertMargin), float32(dkernW64)+2, float32(downH64+halfVertMargin)+2)
-	r.opts.Images[0] = dkernHorz
-	r.setFlatCustomVA0(r.tint)
-	r.opts.Uniforms["Dir"] = dirVert
-	r.opts.Uniforms["NeutralIntensity"] = neutralIntensity
-	dkern.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDirKern.Load(), &r.opts)
-	r.opts.Images[0] = nil
-	clear(r.opts.Uniforms)
 }

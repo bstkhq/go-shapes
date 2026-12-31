@@ -95,10 +95,16 @@ func (r *Renderer) GlowK(target *ebiten.Image, mask *ebiten.Image, ox, oy float3
 		return
 	}
 
-	r.applyKernel(target, mask, ox, oy, opts, func(downHorzTarget *ebiten.Image) {
-		r.setFlatCustomVAs01(threshStart, threshEnd)
-		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderGlowHorzKern.Load(), &r.opts)
-	}, false, &ebiten.BlendLighter)
+	r.applyKernel(target, mask, ox, oy, opts, kernelEffect{
+		firstPassHorz:    &shaderGlowHorzKern,
+		firstPassHalving: &shaderGlowThresholdDownscaleBox,
+		setFirstPassParams: func() {
+			r.setFlatCustomVAs01(threshStart, threshEnd)
+			r.opts.Uniforms["Kind"] = glowLight
+		},
+		blend:            &ebiten.BlendLighter,
+		alphaAsIntensity: true,
+	})
 }
 
 // GlowDark2 is the "negative" version of [Renderer.Glow2](). Instead of using
@@ -165,10 +171,16 @@ func (r *Renderer) GlowDarkK(target *ebiten.Image, mask *ebiten.Image, ox, oy, t
 		return
 	}
 
-	r.applyKernel(target, mask, ox, oy, opts, func(downHorzTarget *ebiten.Image) {
-		r.setFlatCustomVAs01(threshStart, threshEnd)
-		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderGlowDarkHorzKern.Load(), &r.opts)
-	}, false, &BlendMultiply)
+	r.applyKernel(target, mask, ox, oy, opts, kernelEffect{
+		firstPassHorz:    &shaderGlowDarkHorzKern,
+		firstPassHalving: &shaderGlowThresholdDownscaleBox,
+		setFirstPassParams: func() {
+			r.setFlatCustomVAs01(threshStart, threshEnd)
+			r.opts.Uniforms["Kind"] = glowDark
+		},
+		blend:            &BlendMultiply,
+		alphaAsIntensity: true,
+	})
 }
 
 // GlowColor2 is the color-similarity version of [Renderer.Glow2](). Instead of
@@ -239,10 +251,22 @@ func (r *Renderer) GlowColorK(target *ebiten.Image, mask *ebiten.Image, ox, oy f
 		return
 	}
 
-	r.applyKernel(target, mask, ox, oy, opts, func(downHorzTarget *ebiten.Image) {
-		r.opts.Uniforms["RGB"] = rgb
-		r.setFlatCustomVAs01(threshStart, threshEnd)
-		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderGlowColorHorzKern.Load(), &r.opts)
-		delete(r.opts.Uniforms, "RGB")
-	}, false, &ebiten.BlendLighter)
+	r.applyKernel(target, mask, ox, oy, opts, kernelEffect{
+		firstPassHorz:    &shaderGlowColorHorzKern,
+		firstPassHalving: &shaderGlowThresholdDownscaleBox,
+		setFirstPassParams: func() {
+			r.setFlatCustomVAs01(threshStart, threshEnd)
+			r.opts.Uniforms["Kind"] = glowColor
+			r.opts.Uniforms["RGB"] = rgb
+		},
+		blend:            &ebiten.BlendLighter,
+		alphaAsIntensity: true,
+	})
 }
+
+// same values as in shaders/glow/threshold_downscale_box.kage
+const (
+	glowLight = iota
+	glowDark
+	glowColor
+)

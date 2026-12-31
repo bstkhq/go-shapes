@@ -221,6 +221,9 @@ var scaleFlags = newFlagSet(Clamp, DstSampling, Bilinear, Bicubic)
 // Supported flags: [Clamp], [DstSampling], and [Bilinear] (the default) or
 // [Bicubic]. Without flags, there's no advantage over Ebitengine's default
 // functions.
+//
+// Unlike Ebitengine's FilterLinear, Scale doesn't use mipmaps, so fine details
+// can flicker or disappear when applying scales below 0.5 in a single step.
 func (r *Renderer) Scale(target, source *ebiten.Image, ox, oy, scale float32, flags ...Flag) {
 	if r.skipSource(source) {
 		return

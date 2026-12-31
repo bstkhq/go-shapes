@@ -238,6 +238,14 @@ var shaderBlurDirKern = shaderRef{src: shaderBlurDirKernSrc}
 var shaderBlurVogelSrc []byte
 var shaderBlurVogel = shaderRef{src: shaderBlurVogelSrc}
 
+//go:embed shaders/downscale_tent.kage
+var shaderDownscaleTentSrc []byte
+var shaderDownscaleTent = shaderRef{src: shaderDownscaleTentSrc}
+
+//go:embed shaders/glow/threshold_downscale_box.kage
+var shaderGlowThresholdDownscaleBoxSrc []byte
+var shaderGlowThresholdDownscaleBox = shaderRef{src: shaderGlowThresholdDownscaleBoxSrc}
+
 //go:embed shaders/glow/dir.kage
 var shaderGlowDirSrc []byte
 var shaderGlowDir = shaderRef{src: shaderGlowDirSrc}

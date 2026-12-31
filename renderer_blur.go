@@ -114,13 +114,10 @@ func (r *Renderer) blurDir(target *ebiten.Image, mask *ebiten.Image, ox, oy, rad
 // This function uses internal offscreen #0, plus #1 with downscaling. Target
 // and mask can be on the same image.
 func (r *Renderer) BlurK(target *ebiten.Image, mask *ebiten.Image, ox, oy float32, opts KernelOptions) {
-	invokeShader := func(downHorzTarget *ebiten.Image) {
-		r.setFlatCustomVA0(0) // no tint
-		r.opts.Uniforms["Dir"] = dirHorz
-		r.opts.Uniforms["NeutralIntensity"] = true
-		downHorzTarget.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderBlurDirKern.Load(), &r.opts)
-	}
-	r.applyKernel(target, mask, ox, oy, opts, invokeShader, true, nil)
+	r.applyKernel(target, mask, ox, oy, opts, kernelEffect{
+		firstPassHorz:      &shaderBlurDirKern,
+		setFirstPassParams: r.setHorzBlurParams,
+	})
 }
 
 // BlurVogel applies a gaussian blur using numSamples distributed with a vogel
@@ -191,11 +188,12 @@ func (r *Renderer) BlurVogel(target, mask *ebiten.Image, ox, oy, radius float32,
 	if df == 1 {
 		r.blurVogelDirect(target, mask, ox, oy, radius, numSamples, seed, 0.0)
 	} else {
-		r.blurVogelDownscaled(target, mask, ox, oy, radius, numSamples, df, seed, scaling)
+		r.blurVogelDownscaled(target, mask, ox, oy, radius, numSamples, downscaling, seed, scaling)
 	}
 }
 
-// helper function for BlurVogel. precondition: all input parameters have already been validated
+// helper function for BlurVogel. precondition: all input parameters have
+// already been validated
 //
 // This operation is affected by [Renderer.Tint].
 func (r *Renderer) blurVogelDirect(target, mask *ebiten.Image, ox, oy, radius float32, numSamples int, seed, padOffset float32) {
@@ -217,45 +215,24 @@ func (r *Renderer) blurVogelDirect(target, mask *ebiten.Image, ox, oy, radius fl
 	clear(r.opts.Uniforms)
 }
 
-// helper function for BlurVogel. precondition: all input parameters have already been validated,
-// and downscale is an strictly positive even number
+// helper function for BlurVogel. precondition: all input parameters have
+// already been validated, and downscaling != DownscaleNone
 //
 // This operation is affected by [Renderer.Tint].
-func (r *Renderer) blurVogelDownscaled(target, mask *ebiten.Image, ox, oy, radius float32, numSamples int, downscale int, seed float32, scaling Flag) {
-	_, _, sw, sh := rectOriginSize(mask.Bounds())
-	ds := 1.0 / float64(downscale)
-	tw := float64(sw) * ds
-	th := float64(sh) * ds
-
-	tmp, clear := r.getTemp(0, int(math.Ceil(tw)), int(math.Ceil(th)), false)
-	if !clear {
-		b := tmp.Bounds()
-		preBlend := r.opts.Blend
-		r.opts.Blend = ebiten.BlendClear
-		r.FillIntRect(tmp, clockwiseRightBorder(b, 1), 0)
-		r.FillIntRect(tmp, bottomBorder(b, 1), 0)
-		r.opts.Blend = preBlend
-	}
-
-	// downscale
-	var opts ebiten.DrawImageOptions
-	opts.Filter = ebiten.FilterLinear
-	opts.GeoM.Scale(ds, ds) // TODO: see if this is correct with mask non-zero origins
-	opts.Blend = ebiten.BlendCopy
-	tmp.DrawImage(mask, &opts)
+func (r *Renderer) blurVogelDownscaled(target, mask *ebiten.Image, ox, oy, radius float32, numSamples int, downscaling Downscaling, seed float32, scaling Flag) {
+	down := r.downscaleToTemp(mask, downscaling, nil)
 
 	// apply blur
-	radiusInt := int(math.Ceil(float64(radius)))
-	effectBounds := tmp.Bounds().Inset(-radiusInt - 1)
-	mid, _ := r.getTemp(1, effectBounds.Dx(), effectBounds.Dy(), true) // TODO: maybe I should optimize clears here, consider r.brClear(n) and r.borderClear(n)
-	shift := float32(radiusInt + 1)
-	r.blurVogelDirect(mid, tmp, shift, shift, radius, numSamples, seed, shift)
-	scaledShift := shift * float32(downscale)
-	ox -= scaledShift
-	oy -= scaledShift
+	pad := int(math.Ceil(float64(radius))) + 1
+	midBounds := down.Bounds().Inset(-pad)
+	mid, _ := r.getTemp(1, midBounds.Dx(), midBounds.Dy(), true) // TODO: maybe I should optimize clears here, consider r.brClear(n) and r.borderClear(n)
+	padF32 := float32(pad)
+	r.blurVogelDirect(mid, down, padF32, padF32, radius, numSamples, seed, padF32+1)
 
 	// upscale
-	r.Scale(target, mid, ox, oy, float32(downscale), scaling)
+	df32 := float32(downscaling.Factor())
+	offset := (padF32 + 1) * df32 // +1 for the margin of downscaleToTemp
+	r.Scale(target, mid, ox-offset, oy-offset, df32, scaling)
 }
 
 // vogelMemory is a helper for vogel disks data
