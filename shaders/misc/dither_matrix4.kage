@@ -7,7 +7,7 @@ var Colors [8]vec4
 
 func Fragment(targetCoords vec4, sourceCoords vec2, color vec4, customVAs vec4) vec4 {
 	offset := customVAs.xy
-	triClrMix := customVAs[2]
+	tint := customVAs[2]
 	srcClrMix := customVAs[3]
 
 	sample := imageSrc0UnsafeAt(sourceCoords)
@@ -25,7 +25,7 @@ func Fragment(targetCoords vec4, sourceCoords vec2, color vec4, customVAs vec4) 
 	ditherLvl := luminance*float(NumColors) + threshold - 0.5
 	ditherIndex := clamp(int(floor(ditherLvl)), 0, NumColors-1)
 	out := Colors[ditherIndex]
-	out = mix(out, out*color, triClrMix)
+	out = mix(out, out*color, tint)
 	out.rgb = mix(out.rgb, out.rgb*rgb, srcClrMix)
 	return out * sample.a
 }

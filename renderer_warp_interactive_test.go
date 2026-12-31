@@ -144,7 +144,7 @@ func warpArcTestTextures(r *Renderer) ([]*ebiten.Image, []string) {
 	mask := ebiten.NewImage(512, 64)
 	gradientOpts := GradientOpts(color.RGBA{0, 0, 0, 255}, color.RGBA{255, 255, 255, 255}, false)
 	r.Gradient(mask, gradientOpts, DirRadsRTL)
-	r.DitherMat4(dithered, mask, 0, 0, 0, 0, PaletteBW, DitherGlitch, 0.0, 0.0)
+	r.DitherMat4(dithered, mask, 0, 0, 0, 0, PaletteBW, DitherGlitch, 0.0)
 	r.SetColorF32(0, 0.5, 0, 0.5)
 	r.FillIntRect(dithered, dithered.Bounds(), 0)
 	r.SetColorF32(0.5, 0.0, 0.5, 0.5)

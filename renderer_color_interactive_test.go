@@ -153,11 +153,13 @@ func TestDitherMat4(t *testing.T) {
 		yOffset := int(ctx.ModAnim(4.0, 1.0))
 		xOffset := 8 - int(ctx.DistAnim(16.0, 1.0))
 		lc = CTR.Adjust(ctx.Images[0], lc)
-		ctx.Renderer.DitherMat4(canvas, ctx.Images[0], lc.X, lc.Y, xOffset, yOffset, PaletteBW4, mat, anim, 0.0)
+		ctx.Renderer.SetTint(anim)
+		ctx.Renderer.DitherMat4(canvas, ctx.Images[0], lc.X, lc.Y, xOffset, yOffset, PaletteBW4, mat, 0.0)
+		ctx.Renderer.SetTint(0)
 
 		rc := ctx.RightClickF32()
 		rc = CTR.Adjust(ctx.Images[0], rc)
-		ctx.Renderer.DitherMat4(canvas, ctx.Images[1], rc.X, rc.Y, 0, 0, PaletteAlpha8, mat, 0.0, anim)
+		ctx.Renderer.DitherMat4(canvas, ctx.Images[1], rc.X, rc.Y, 0, 0, PaletteAlpha8, mat, anim)
 	}
 
 	app := NewTestApp(updater, drawer)

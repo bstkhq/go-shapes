@@ -199,12 +199,24 @@ var (
 // DitherMat4 draws the given mask to the target applying a static 4x4 dithering
 // pattern to select colors from rgbaColors.
 //   - The rgbaColors argument can contain up to 8 colors, flattened as RGBA
-//     quadruplets in [0...1] range. See [PaletteBW4] and others for predefined
-//     palettes.
+//     quadruplets in [0...1] range. The colors must be premultiplied by their
+//     alpha. See [PaletteBW4] and others for predefined palettes.
 //   - The ditherMatrix argument is a 4x4 dithering matrix in column major order
 //     (like GLSL), where the values indicate the thresholds of the pattern in
 //     0...1 range. See [DitherBayes] and others for predefined matrices.
-func (r *Renderer) DitherMat4(target, mask *ebiten.Image, ox, oy float32, xOffset, yOffset int, rgbaColors []float32, ditherMatrix [16]float32, rendererClrMix, maskColorMix float32) {
+//
+// This operation is affected by [Renderer.Tint], but the renderer colors
+// multiply the pattern colors instead of replacing them. The mask colors do the
+// same when maskColorMix is above 0.
+//
+// Since colors are multiplied, the result depends on the palette:
+//   - White and gray palettes take the color of the mask or the renderer.
+//   - Saturated palettes keep their own colors, only darker.
+//   - Black always stays black.
+//
+// Using mask and renderer colors together multiplies both, so the result can
+// get quite dark. In most cases, it's better to use only one.
+func (r *Renderer) DitherMat4(target, mask *ebiten.Image, ox, oy float32, xOffset, yOffset int, rgbaColors []float32, ditherMatrix [16]float32, maskColorMix float32) {
 	if r.skipSource(mask) {
 		return
 	}
@@ -219,11 +231,10 @@ func (r *Renderer) DitherMat4(target, mask *ebiten.Image, ox, oy float32, xOffse
 	if numColors <= 1 {
 		panic("DitherMat4 requires at least 2 colors (as 8 float32 values)")
 	}
-	// TODO: check alpha premult?
 	var palette [4 * 8]float32
 	copy(palette[:], rgbaColors)
 
-	r.setFlatCustomVAs(float32(xOffset), float32(yOffset), rendererClrMix, maskColorMix)
+	r.setFlatCustomVAs(float32(xOffset), float32(yOffset), r.tint, maskColorMix)
 	r.opts.Uniforms["Matrix"] = ditherMatrix
 	r.opts.Uniforms["NumColors"] = numColors
 	r.opts.Uniforms["Colors"] = palette

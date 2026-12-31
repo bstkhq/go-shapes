@@ -169,7 +169,7 @@ func TestSkippedSources(t *testing.T) {
 			r.ColorMix(tg, sizedLike(full, img), img, 0, 0, 1, 0.5)
 		}},
 		{"DitherMat4", func(r *Renderer, tg, img, _ *ebiten.Image) {
-			r.DitherMat4(tg, img, 0, 0, 0, 0, dither, [16]float32{}, 0, 0)
+			r.DitherMat4(tg, img, 0, 0, 0, 0, dither, [16]float32{}, 0)
 		}},
 		{"MapQuad4", func(r *Renderer, tg, img, _ *ebiten.Image) { r.MapQuad4(tg, img, quad) }},
 		{"MapQuad", func(r *Renderer, tg, img, _ *ebiten.Image) { r.MapQuad(tg, img, quad) }},
