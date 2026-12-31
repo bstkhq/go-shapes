@@ -71,7 +71,7 @@ func NewShowcase() *Showcase {
 			pageShapesPoly(),
 			pageShapesCirc(),
 			pageBlurAndGlows(),
-			// pageColor(),
+			pageColor(),
 			// pageProjectAndWarp(),
 			// pageTexturing(), // (Tiling, Noise, Masking, WaveLines)
 			// pageMorphology(),

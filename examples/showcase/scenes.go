@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/bstkhq/go-shapes"
@@ -63,6 +64,10 @@ var sceneDarkHues = [][4]float32{
 	{0.52, 0.09, 0.13, 1}, {0.56, 0.24, 0.06, 1}, {0.52, 0.38, 0.05, 1},
 	{0.16, 0.38, 0.10, 1}, {0.03, 0.36, 0.30, 1}, {0.05, 0.27, 0.48, 1},
 	{0.11, 0.13, 0.50, 1}, {0.28, 0.10, 0.50, 1}, {0.48, 0.09, 0.36, 1},
+}
+
+func sceneByName(name string) *Scene {
+	return &Scenes[slices.IndexFunc(Scenes, func(scene Scene) bool { return scene.Name == name })]
 }
 
 // Draw draws the scene at the center of target. Use one of its color sets, or
@@ -162,17 +167,19 @@ func sceneShapesQuarters(pen scenePen, x, y float64) {
 // A 5x3 wall of tiles. Rows slide into a staircase and back, then columns do.
 
 var sceneTiles = [15]struct {
-	shape      rune    // Quarter, Half, Rings, Dot or Triangle
+	shape      rune    // Quarter, Half, Rings, Dot, Triangle or Gradient
 	turns      float64 // clockwise quarter turns
 	back, fore int     // color indices
 }{
 	{'Q', 0, 0, 3}, {'D', 0, 2, 4}, {'H', 1, 1, 2}, {'T', 3, 4, 0}, {'R', 2, 0, 2},
-	{'T', 2, 3, 0}, {'Q', 2, 1, 4}, {'R', 0, 0, 3}, {'Q', 0, 2, 4}, {'D', 0, 1, 3},
+	{'T', 2, 3, 0}, {'Q', 2, 1, 4}, {'R', 0, 0, 3}, {'G', 0, 0, 2}, {'D', 0, 1, 3},
 	{'R', 3, 1, 4}, {'H', 3, 0, 2}, {'Q', 1, 4, 2}, {'T', 3, 1, 3}, {'Q', 3, 3, 0},
 }
 
 func drawSceneTiles(pen scenePen, clrs [][4]float32, phase float64) {
 	const Pitch, Size, Half = 0.247, 0.235, 0.235 / 2
+	// shapes go a bit past the tile, so the back color doesn't show on its edges
+	const Extra = (Pitch - Size) / 2
 
 	// offsets between neighbors, resting for a moment on both ends
 	_, progress := math.Modf(phase * 2)
@@ -189,26 +196,28 @@ func drawSceneTiles(pen scenePen, clrs [][4]float32, phase float64) {
 		pen.setColor(clrs[tile.back])
 		pen.rect(x, y, Size, Size)
 
-		// keep the smooth edges of the shape inside the tile
+		// draw the shape only inside the tile
 		pen.renderer.Options().Blend = ebiten.BlendSourceAtop
 		pen.setColor(clrs[tile.fore])
 		rads := tile.turns * math.Pi / 2
 		sin, cos := math.Sincos(rads)
-		cornerX, cornerY := x-Half*(cos-sin), y-Half*(sin+cos) // top left without turns
+		cornerX, cornerY := x-(Half+Extra)*(cos-sin), y-(Half+Extra)*(sin+cos) // top left without turns
 		switch tile.shape {
 		case 'Q':
-			pen.sector(cornerX, cornerY, shapes.PieOpts(Size, rads, rads+math.Pi/2))
+			pen.sector(cornerX, cornerY, shapes.PieOpts(Size+Extra, rads, rads+math.Pi/2))
 		case 'H':
 			pen.sector(x, y, shapes.PieOpts(Half, rads, rads+math.Pi))
 		case 'R':
-			pen.sector(cornerX, cornerY, shapes.RingOpts(Size*0.68, Size, rads, rads+math.Pi/2))
-			pen.sector(cornerX, cornerY, shapes.PieOpts(Size*0.36, rads, rads+math.Pi/2))
+			pen.sector(cornerX, cornerY, shapes.RingOpts(Size*0.68+Extra, Size+Extra, rads, rads+math.Pi/2))
+			pen.sector(cornerX, cornerY, shapes.PieOpts(Size*0.36+Extra, rads, rads+math.Pi/2))
 		case 'D':
+			pen.setGradient(clrs[5], clrs[0])
 			pen.circle(x, y, Size*0.36)
-			pen.setColor(clrs[5])
-			pen.circle(x, y, Size*0.15)
+		case 'G':
+			pen.setGradient(clrs[tile.fore], clrs[tile.back])
+			pen.rect(x, y, Size+Extra*2, Size+Extra*2)
 		case 'T':
-			nextX, nextY := x+Half*(cos+sin), y+Half*(sin-cos)
+			nextX, nextY := x+(Half+Extra)*(cos+sin), y+(Half+Extra)*(sin-cos)
 			pen.triangle(cornerX, cornerY, nextX, nextY, 2*x-nextX, 2*y-nextY)
 		}
 	}
@@ -311,6 +320,11 @@ type scenePen struct {
 }
 
 func (pen scenePen) setColor(clr [4]float32) { pen.renderer.SetColorF32A(clr) }
+
+func (pen scenePen) setGradient(top, bottom [4]float32) {
+	pen.renderer.SetColorF32A(top, 0, 1)
+	pen.renderer.SetColorF32A(bottom, 2, 3)
+}
 
 func (pen scenePen) at(x, y float64) shapes.PointF32 {
 	return shapes.PtF32(pen.center.X+float32(x)*pen.unit, pen.center.Y+float32(y)*pen.unit)
