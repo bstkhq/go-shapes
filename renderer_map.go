@@ -8,10 +8,9 @@ import (
 
 // quad must be given in clockwise order starting from top-left.
 func (r *Renderer) mapQuad2(target, source *ebiten.Image, quad [4]PointF32) {
-	tox, toy := rectOriginF32(target.Bounds())
 	for i, pt := range quad {
-		r.vertices[i].DstX = tox + pt.X
-		r.vertices[i].DstY = toy + pt.Y
+		r.vertices[i].DstX = pt.X
+		r.vertices[i].DstY = pt.Y
 	}
 
 	minX, minY, srcWidth, srcHeight := rectOriginSizeF32(source.Bounds())
@@ -32,21 +31,21 @@ func (r *Renderer) mapQuad2(target, source *ebiten.Image, quad [4]PointF32) {
 // Supported flags: [DstSampling], adapting to the shape of the quad, and
 // [Anisotropic].
 //
-// This operation is affected by [Renderer.Tint].
+// This operation is affected by [Renderer.Tint], but the renderer colors
+// multiply the image colors instead of replacing them.
 func (r *Renderer) MapQuad4(target, source *ebiten.Image, quad [4]PointF32, flags ...Flag) {
 	if r.skipSource(source) {
 		return
 	}
 	dstSampling, anisotropic := r.readOptInFlagPair(DstSampling, Anisotropic, flags...)
-	tox, toy := rectOriginF32(target.Bounds())
 	for i, pt := range quad {
-		r.vertices[i].DstX = pt.X + tox
-		r.vertices[i].DstY = pt.Y + toy
+		r.vertices[i].DstX = pt.X
+		r.vertices[i].DstY = pt.Y
 	}
 	ctr := quadCenter(quad)
 	ctrVert := r.vertices[0]
-	ctrVert.DstX = ctr.X + tox
-	ctrVert.DstY = ctr.Y + toy
+	ctrVert.DstX = ctr.X
+	ctrVert.DstY = ctr.Y
 
 	minX, minY, srcWidth, srcHeight := rectOriginSizeF32(source.Bounds())
 	ctrVert.SrcX = minX + srcWidth/2.0
@@ -111,20 +110,22 @@ func quadCenter(quad [4]PointF32) PointF32 {
 // Supported flags: [DstSampling], adapting to the shape of the quad, and
 // [Anisotropic].
 //
-// This operation is affected by [Renderer.Tint].
+// This operation is affected by [Renderer.Tint], but the renderer colors
+// multiply the image colors instead of replacing them.
 func (r *Renderer) MapQuad(target, source *ebiten.Image, quad [4]PointF32, flags ...Flag) {
 	if r.skipSource(source) {
 		return
 	}
 	dstSampling, anisotropic := r.readOptInFlagPair(DstSampling, Anisotropic, flags...)
 	uvQuad := [4]PointF32{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 1}}
-	homography := computeHomography(quad, uvQuad)
-
 	tox, toy := rectOriginF32(target.Bounds())
+	relQuad := quad // relative to the target origin, like the shader coordinates
 	for i, pt := range quad {
-		r.vertices[i].DstX = tox + pt.X
-		r.vertices[i].DstY = toy + pt.Y
+		r.vertices[i].DstX = pt.X
+		r.vertices[i].DstY = pt.Y
+		relQuad[i] = pt.AddXY(-tox, -toy)
 	}
+	homography := computeHomography(relQuad, uvQuad)
 
 	minX, minY, srcWidth, srcHeight := rectOriginSizeF32(source.Bounds())
 	r.setSrcRectCoords(minX, minY, minX+srcWidth, minY+srcHeight)
