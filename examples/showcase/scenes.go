@@ -335,8 +335,7 @@ func (pen scenePen) ring(x, y, radius, thickness float64) {
 
 func (pen scenePen) ellipse(x, y, horzRadius, vertRadius, rads float64) {
 	pt := pen.at(x, y)
-	// ellipses rotate counter-clockwise
-	pen.renderer.FillEllipse(pen.target, pt.X, pt.Y, float32(horzRadius)*pen.unit, float32(vertRadius)*pen.unit, -rads)
+	pen.renderer.FillEllipse(pen.target, pt.X, pt.Y, float32(horzRadius)*pen.unit, float32(vertRadius)*pen.unit, rads)
 }
 
 func (pen scenePen) arc(x, y, radius, startRads, endRads, thickness float64) {

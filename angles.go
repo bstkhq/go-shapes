@@ -6,7 +6,7 @@ import "math"
 //
 // The general conventions for working with angles in this package
 // are the following:
-//   - 0 is right, pi/2 is bottom, and so on (positive x axis goes left,
+//   - 0 is right, pi/2 is bottom, and so on (positive x axis goes right,
 //     positive y axis goes down).
 //   - All angles are expected in [0, 2*pi) range, and will be normalized
 //     to this range if they are negative, using a mod/wrap operation.

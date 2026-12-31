@@ -366,10 +366,11 @@ func (r *Renderer) setSrcOffsets(ox, oy float32) {
 	}
 }
 
-// setSrcOffsetsRotated is like [Renderer.setSrcOffsets], but also rotates the
-// offsets by rads, so shaders get positions in the shape's own orientation.
+// setSrcOffsetsRotated is like [Renderer.setSrcOffsets], but for a shape
+// rotated by rads (clockwise). The offsets are rotated the opposite way, so
+// shaders can treat the shape as if it wasn't rotated.
 func (r *Renderer) setSrcOffsetsRotated(ox, oy float32, rads float64) {
-	sin, cos := math.Sincos(rads)
+	sin, cos := math.Sincos(-rads)
 	for i := range r.vertices {
 		x, y := float64(r.vertices[i].DstX-ox), float64(r.vertices[i].DstY-oy)
 		r.vertices[i].SrcX = float32(x*cos - y*sin)

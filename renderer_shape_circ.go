@@ -386,7 +386,7 @@ func (r *Renderer) StrokeArc(target *ebiten.Image, cx, cy, radius, startRads, en
 	}
 
 	// shader
-	r.setSrcOffsetsRotated(cx32, cy32, -uradsAddCW(startRads, delta*0.5))
+	r.setSrcOffsetsRotated(cx32, cy32, uradsAddCW(startRads, delta*0.5))
 	s, c := math.Sincos(delta / 2.0)
 	r.setFlatCustomVAs(float32(c), float32(s), radius32, thick32)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderArc.Load(), &r.opts)
@@ -534,7 +534,7 @@ func (r *Renderer) internalFillRadialSector(target *ebiten.Image, cx, cy, inRadi
 	r.opts.Uniforms["WedgeNormal"] = [2]float32{float32(angles.halfSin), float32(angles.halfCos)}
 	r.opts.Uniforms["InRadius"] = inRadius
 	r.opts.Uniforms["Rounding"] = rounding
-	r.setSrcOffsetsRotated(cx, cy, -angles.centerDir)
+	r.setSrcOffsetsRotated(cx, cy, angles.centerDir)
 	r.setFlatCustomVAs01(outRadius, 0)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderRadialSector.Load(), &r.opts)
 	clear(r.opts.Uniforms)
@@ -617,7 +617,7 @@ func (r *Renderer) innerRoundingFillCircularSector(target *ebiten.Image, cx, cy 
 
 	minX, minY, maxX, maxY := circularSectorBounds(cx, cy, float32(radius), angles.startRads, angles.endRads)
 	r.setDstRectCoords(minX, minY, maxX, maxY)
-	r.setSrcOffsetsRotated(cx, cy, -math.Atan2(angles.centerSin, angles.centerCos))
+	r.setSrcOffsetsRotated(cx, cy, math.Atan2(angles.centerSin, angles.centerCos))
 	r.setFlatCustomVAs01(float32(angles.halfSin*(1.0/max(angles.halfCos, 0.0001))), float32(rounding))
 
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderCircularSectorInner.Load(), &r.opts)
@@ -671,7 +671,7 @@ func (r *Renderer) fillRadialWedge(target *ebiten.Image, cx, cy, inRadius, outRa
 	r.opts.Uniforms["InPoint"] = [2]float32{float32(inX), float32(inY)}
 	r.opts.Uniforms["OutPoint"] = [2]float32{float32(outX), float32(outY)}
 
-	r.setSrcOffsetsRotated(float32(cx), float32(cy), -angles.centerDir)
+	r.setSrcOffsetsRotated(float32(cx), float32(cy), angles.centerDir)
 	r.setFlatCustomVAs01(float32(rounding), 0)
 	target.DrawTrianglesShader32(r.vertices[:], r.indices[:], shaderRadialSectorSegment.Load(), &r.opts)
 	clear(r.opts.Uniforms)

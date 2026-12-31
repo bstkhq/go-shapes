@@ -116,7 +116,7 @@ func TestEllipsesAgainstReference(t *testing.T) {
 			for y := range height {
 				for x := range width {
 					px, py := float64(x)+0.5-cx, float64(y)+0.5-cy
-					px, py = px*rc-py*rs, px*rs+py*rc // same rotation as the shaders
+					px, py = px*rc+py*rs, -px*rs+py*rc // undo the clockwise rotation
 					pixels[y*width+x] = pixel{px, py, refEllipseBruteForceDistance(px, py, e.horzRadius, e.vertRadius)}
 				}
 			}
@@ -303,7 +303,7 @@ func TestFillSoftAgainstBlur(t *testing.T) {
 			rs, rc := math.Sincos(shape.rads)
 			want := refBlurredShape(Size, shape.softEdge/3, func(x, y float64) bool {
 				x, y = x-cx, y-cy
-				x, y = x*rc-y*rs, x*rs+y*rc // same rotation as the shaders
+				x, y = x*rc+y*rs, -x*rs+y*rc // undo the clockwise rotation
 				x, y = x/shape.horzRadius, y/shape.vertRadius
 				return x*x+y*y <= 1
 			})
