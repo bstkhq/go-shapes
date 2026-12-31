@@ -225,9 +225,14 @@ func (r *Renderer) blurVogelDownscaled(target, mask *ebiten.Image, ox, oy, radiu
 	// apply blur
 	pad := int(math.Ceil(float64(radius))) + 1
 	midBounds := down.Bounds().Inset(-pad)
-	mid, _ := r.getTemp(1, midBounds.Dx(), midBounds.Dy(), true) // TODO: maybe I should optimize clears here, consider r.brClear(n) and r.borderClear(n)
+	mid, _ := r.getTemp(1, midBounds.Dx(), midBounds.Dy(), false)
+	preBlend := r.opts.Blend
+	r.opts.Blend = ebiten.BlendClear
+	r.StrokeIntRect(mid, mid.Bounds(), 1, 0) // the blur might not cover the border
+	r.opts.Blend = ebiten.BlendCopy
 	padF32 := float32(pad)
 	r.blurVogelDirect(mid, down, padF32, padF32, radius, numSamples, seed, padF32+1)
+	r.opts.Blend = preBlend
 
 	// upscale
 	df32 := float32(downscaling.Factor())

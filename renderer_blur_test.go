@@ -111,16 +111,18 @@ func transposed(img *image.RGBA) *image.RGBA {
 }
 
 // Checks that [Renderer.BlurVogel] with downscaling supports subimages without
-// bleeding edges.
+// bleeding edges, and that it respects the blend.
 func TestBlurVogelDownscaled(t *testing.T) {
 	const Size, Pad = 40, 30
 	report := pixcheck.Report{Rule: pixcheck.Rule{MaxDelta: 1}}
 	pixcheck.Run(t, func() {
 		r := NewRenderer()
-		draw := func(mask *ebiten.Image, downscaling Downscaling) *ebiten.Image {
+		draw := func(mask *ebiten.Image, downscaling Downscaling, blend ebiten.Blend) *ebiten.Image {
 			target := ebiten.NewImage(Size+2*Pad, Size+2*Pad)
 			target.Fill(color.White)
+			r.Options().Blend = blend
 			r.BlurVogel(target, mask, Pad, Pad, 1, 32, downscaling, 0)
+			r.Options().Blend = ebiten.BlendSourceOver
 			return target
 		}
 
@@ -138,7 +140,13 @@ func TestBlurVogelDownscaled(t *testing.T) {
 				r.SetColorF32(1, 1, 1, 1)
 			}
 
-			report.Compare(label+", subimage", draw(subimage, downscaling), draw(alone, downscaling))
+			got, want := draw(subimage, downscaling, ebiten.BlendSourceOver), draw(alone, downscaling, ebiten.BlendSourceOver)
+			report.Compare(label+", subimage", got, want)
+
+			multiplied := pixcheck.Read(draw(alone, downscaling, BlendMultiply))
+			if clr := multiplied.RGBAAt(Pad+Size/2, Pad+Size/2); clr.R > 140 {
+				t.Errorf("%s: multiply gave %v, expected around 128", label, clr)
+			}
 		}
 	})
 	report.Check(t)
