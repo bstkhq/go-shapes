@@ -28,9 +28,6 @@ func (r *Renderer) WarpBarrel(target, source *ebiten.Image, ox, oy float32, horz
 	if r.skipSource(source) {
 		return
 	}
-	if horzWarp == 0 && vertWarp == 0 {
-		return
-	}
 	if (horzWarp < 0 || vertWarp < 0) && (horzWarp > 0 || vertWarp > 0) {
 		panic("horzWarp and vertWarp must have the same sign")
 	}
